@@ -1,0 +1,32 @@
+#!/bin/sh
+#
+# Xwayland — launcher for the xwayland-kbase DRI3 dma-buf passthrough
+# build. Installed as /usr/lib/anland/xwayland-kbase/bin/Xwayland by
+# the release package; the compositor's xwayland-satellite picks it up
+# when that directory is prepended to PATH.
+#
+# The real server binary (Xwayland.bin) and its private libraries
+# (deps/lib: a newer libwayland than older distros ship) live next to
+# this script's parent directory.
+#
+# Environment:
+#   XWL_KBASE_DEVICE       GPU device (default: $PANVK_KBASE_DEVICE,
+#                          else /dev/mali0)
+#   XWL_KBASE_ALLOW_FLIP=1 do not force the Present copy path. Only
+#                          useful if the compositor's flip release
+#                          semantics change; xwayland-satellite
+#                          currently never releases flipped dma-buf
+#                          buffers, which starves clients after one
+#                          swapchain round.
+#   XWL_DMABUF_DEBUG=1     verbose backend logging on stderr
+ROOT=$(dirname -- "$0")
+ROOT=$(cd -- "$ROOT/.." && pwd)
+
+export LD_LIBRARY_PATH="$ROOT/deps/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export XWL_DMABUF_PASSTHROUGH=1
+export XWL_KBASE_DEVICE="${XWL_KBASE_DEVICE:-${PANVK_KBASE_DEVICE:-/dev/mali0}}"
+if [ -z "${XWL_KBASE_ALLOW_FLIP:-}" ]; then
+    export XWL_KBASE_NO_FLIP=1
+fi
+
+exec "$ROOT/Xwayland.bin" "$@"
