@@ -91,6 +91,16 @@ xwl_dmabuf_device_path(void)
     return path ? path : "/dev/mali0";
 }
 
+static Bool
+xwl_dmabuf_debug(void)
+{
+    static int debug = -1;
+
+    if (debug < 0)
+        debug = getenv("XWL_DMABUF_DEBUG") != NULL;
+    return debug;
+}
+
 struct xwl_dmabuf_pixmap *
 xwl_dmabuf_pixmap_get(PixmapPtr pixmap)
 {
@@ -108,6 +118,14 @@ xwl_dmabuf_screen_get(ScreenPtr screen)
 static void
 xwl_dmabuf_buffer_release(void *data, struct wl_buffer *wl_buffer)
 {
+    static unsigned release_count;
+
+    if (xwl_dmabuf_debug() && release_count < 3) {
+        release_count++;
+        ErrorF("xwayland-kbase: buffer of pixmap %p released by compositor\n",
+               data);
+    }
+
     /* Hand over to the pixmap release-callback registry: this is what
      * drives PresentIdleNotify and window-buffer recycling.
      */
@@ -167,15 +185,23 @@ xwl_dmabuf_passthrough_get_wl_buffer(PixmapPtr pixmap)
     struct zwp_linux_buffer_params_v1 *params;
     uint32_t format;
 
-    if (!priv || priv->buffer_failed)
+    if (!priv || priv->buffer_failed) {
+        if (priv && xwl_dmabuf_debug())
+            ErrorF("xwayland-kbase: get_wl_buffer: pixmap %p marked failed\n",
+                   (void *) pixmap);
         return NULL;
+    }
 
     if (priv->buffer)
         return priv->buffer;
 
     state = xwl_dmabuf_screen_get(pixmap->drawable.pScreen);
-    if (!state || !state->dmabuf)
+    if (!state || !state->dmabuf) {
+        if (xwl_dmabuf_debug())
+            ErrorF("xwayland-kbase: get_wl_buffer: pixmap %p but no "
+                   "linux-dmabuf state\n", (void *) pixmap);
         return NULL;
+    }
 
     format = drm_format_for_depth(pixmap->drawable.depth,
                                   pixmap->drawable.bitsPerPixel);
@@ -202,6 +228,14 @@ xwl_dmabuf_passthrough_get_wl_buffer(PixmapPtr pixmap)
     if (priv->buffer)
         wl_buffer_add_listener(priv->buffer,
                                &xwl_dmabuf_buffer_listener, pixmap);
+
+    if (xwl_dmabuf_debug())
+        ErrorF("xwayland-kbase: get_wl_buffer: pixmap %p (%ux%u) "
+               "format 0x%x modifier 0x%llx stride %u -> buffer %p\n",
+               (void *) pixmap,
+               pixmap->drawable.width, pixmap->drawable.height,
+               format, (unsigned long long) priv->modifier,
+               priv->stride, (void *) priv->buffer);
 
     return priv->buffer;
 }
@@ -271,6 +305,12 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
     priv->modifier = modifier;
     dixSetPrivate(&pixmap->devPrivates,
                   &xwl_dmabuf_pixmap_private_key, priv);
+
+    if (xwl_dmabuf_debug())
+        ErrorF("xwayland-kbase: pixmap_from_fds: pixmap %p (%ux%u) "
+               "depth %u stride %u modifier 0x%llx fd %d\n",
+               (void *) pixmap, width, height, depth, strides[0],
+               (unsigned long long) modifier, fd);
 
     return pixmap;
 }
