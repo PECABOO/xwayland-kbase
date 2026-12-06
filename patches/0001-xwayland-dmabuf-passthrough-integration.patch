@@ -1,0 +1,91 @@
+diff --git a/hw/xwayland/meson.build b/hw/xwayland/meson.build
+index 5855aca..bfb14a2 100644
+--- a/hw/xwayland/meson.build
++++ b/hw/xwayland/meson.build
+@@ -128,6 +128,14 @@ if build_xwayland_glamor
+     xwayland_glamor += glamor
+ endif
+ 
++if build_xwayland_dmabuf_passthrough
++    srcs += [
++              'xwayland-dmabuf-pixmap.c',
++              'xwayland-dmabuf-pixmap.h',
++            ]
++    xwayland_dep += libdrm_dep
++endif
++
+ wayland_inc = [ inc, ]
+ if build_glx
+     wayland_inc += glx_inc
+diff --git a/hw/xwayland/xwayland-screen.c b/hw/xwayland/xwayland-screen.c
+index 6d35a18..0507ccc 100644
+--- a/hw/xwayland/xwayland-screen.c
++++ b/hw/xwayland/xwayland-screen.c
+@@ -64,6 +64,9 @@
+ #ifdef XWL_HAS_GLAMOR
+ #include "xwayland-glamor.h"
+ #endif
++#ifdef XWL_HAS_DMABUF_PASSTHROUGH
++#include "xwayland-dmabuf-pixmap.h"
++#endif
+ 
+ #ifdef MITSHM
+ #include "shmint.h"
+@@ -1277,6 +1280,15 @@ xwl_screen_init(ScreenPtr pScreen, int argc, char **argv)
+         pScreen->DestroyPixmap = xwl_shm_destroy_pixmap;
+     }
+ 
++#ifdef XWL_HAS_DMABUF_PASSTHROUGH
++    /* After the CreatePixmap/DestroyPixmap hooks above are final: the
++     * passthrough backend wraps DestroyPixmap and registers its DRI3
++     * provider. It stays inert unless XWL_DMABUF_PASSTHROUGH is set.
++     */
++    if (!xwl_dmabuf_passthrough_init(pScreen))
++        ErrorF("Failed to initialize DRI3 dma-buf passthrough\n");
++#endif
++
+     xwl_screen->RealizeWindow = pScreen->RealizeWindow;
+     pScreen->RealizeWindow = xwl_realize_window;
+ 
+diff --git a/include/meson.build b/include/meson.build
+index 148fda4..8cef5af 100644
+--- a/include/meson.build
++++ b/include/meson.build
+@@ -441,9 +441,11 @@ configure_file(output : 'xwin-config.h',
+                configuration : xwin_data)
+ 
+ build_xwayland_glamor = build_glamor and gbm_dep.found()
++build_xwayland_dmabuf_passthrough = get_option('xwayland_dmabuf_passthrough') and build_dri3
+ 
+ xwayland_data = configuration_data()
+ xwayland_data.set('XWL_HAS_GLAMOR', build_xwayland_glamor ? '1' : false)
++xwayland_data.set('XWL_HAS_DMABUF_PASSTHROUGH', build_xwayland_dmabuf_passthrough ? '1' : false)
+ xwayland_data.set('XWL_HAS_LIBDECOR', have_libdecor ? '1' : false)
+ xwayland_data.set('XWL_HAS_XWAYLAND_EXTENSION', xwaylandproto_dep.found() ? '1' : false)
+ xwayland_data.set('XWL_HAS_EI', build_ei)
+diff --git a/include/xwayland-config.h.meson.in b/include/xwayland-config.h.meson.in
+index 17ca8fc..fa6f313 100644
+--- a/include/xwayland-config.h.meson.in
++++ b/include/xwayland-config.h.meson.in
+@@ -7,6 +7,8 @@
+ /* Build glamor support for Xwayland */
+ #mesondefine XWL_HAS_GLAMOR
+ 
++#mesondefine XWL_HAS_DMABUF_PASSTHROUGH
++
+ /* Build Xwayland with libdecor support*/
+ #mesondefine XWL_HAS_LIBDECOR
+ 
+diff --git a/meson_options.txt b/meson_options.txt
+index 5cd47e4..8589b56 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -6,6 +6,8 @@ option('xwayland', type: 'combo', choices: ['true', 'false', 'auto'], value: 'au
+        description: 'Enable Xwayland X server')
+ option('glamor', type: 'combo', choices: ['true', 'false', 'auto'], value: 'auto',
+        description: 'Enable glamor (default yes for Xorg/Xwayland builds)')
++option('xwayland_dmabuf_passthrough', type: 'boolean', value: false,
++       description: 'Enable Xwayland DRI3 dma-buf passthrough backend for GPUs without a DRM device (e.g. mali_kbase)')
+ option('xwayland_ei', type: 'combo', choices: ['socket', 'portal', 'false', 'auto'],
+        value: 'auto', description: 'Enable emulated input support on Xwayland')
+ option('xnest', type: 'combo', choices: ['true', 'false', 'auto'], value: 'auto',
