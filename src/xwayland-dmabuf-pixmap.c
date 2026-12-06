@@ -250,6 +250,9 @@ xwl_dmabuf_open_client(ClientPtr client, ScreenPtr screen,
     (void) screen;
     (void) provider;
 
+    if (xwl_dmabuf_debug())
+        ErrorF("xwayland-kbase: open_client -> fd %d\n", fd);
+
     if (fd < 0)
         return BadAlloc;
 
@@ -268,15 +271,32 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
     int fd;
 
     /* Single-plane only; that is all the kbase WSI ever exports. */
-    if (num_fds != 1 || fds[0] < 0)
+    if (num_fds != 1 || fds[0] < 0) {
+        if (xwl_dmabuf_debug())
+            ErrorF("xwayland-kbase: pixmap_from_fds REJECT: num_fds %u\n",
+                   num_fds);
         return NULL;
-    if (!width || !height || bpp != 32 || (depth != 24 && depth != 32))
+    }
+    if (!width || !height || bpp != 32 || (depth != 24 && depth != 32)) {
+        if (xwl_dmabuf_debug())
+            ErrorF("xwayland-kbase: pixmap_from_fds REJECT: %ux%u "
+                   "depth %u bpp %u\n", width, height, depth, bpp);
         return NULL;
+    }
     if (modifier != DRM_FORMAT_MOD_INVALID &&
-        modifier != DRM_FORMAT_MOD_LINEAR)
+        modifier != DRM_FORMAT_MOD_LINEAR) {
+        if (xwl_dmabuf_debug())
+            ErrorF("xwayland-kbase: pixmap_from_fds REJECT: modifier "
+                   "0x%llx (%ux%u)\n",
+                   (unsigned long long) modifier, width, height);
         return NULL;
-    if (strides[0] < (CARD32) width * 4)
+    }
+    if (strides[0] < (CARD32) width * 4) {
+        if (xwl_dmabuf_debug())
+            ErrorF("xwayland-kbase: pixmap_from_fds REJECT: stride %u "
+                   "for width %u\n", strides[0], width);
         return NULL;
+    }
 
     /* The dri3 core closes the transport fds as soon as this hook
      * returns (see proc_dri3_pixmap_from_buffer(s) in dri3_request.c),
@@ -323,6 +343,16 @@ xwl_dmabuf_fds_from_pixmap(ScreenPtr screen, PixmapPtr pixmap,
     struct xwl_dmabuf_pixmap *priv = xwl_dmabuf_pixmap_get(pixmap);
 
     (void) screen;
+
+    if (xwl_dmabuf_debug()) {
+        static unsigned fds_log_count;
+
+        if (fds_log_count < 5) {
+            fds_log_count++;
+            ErrorF("xwayland-kbase: fds_from_pixmap: pixmap %p priv %p\n",
+                   (void *) pixmap, (void *) priv);
+        }
+    }
 
     if (!priv)
         return 0;
