@@ -1,8 +1,42 @@
-diff --git a/hw/xwayland/meson.build b/hw/xwayland/meson.build
-index 5855aca..bfb14a2 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -6,6 +6,8 @@
+        description: 'Enable Xwayland X server')
+ option('glamor', type: 'combo', choices: ['true', 'false', 'auto'], value: 'auto',
+        description: 'Enable glamor (default yes for Xorg/Xwayland builds)')
++option('xwayland_dmabuf_passthrough', type: 'boolean', value: false,
++       description: 'Enable Xwayland DRI3 dma-buf passthrough backend for GPUs without a DRM device (e.g. mali_kbase)')
+ option('xwayland_ei', type: 'combo', choices: ['socket', 'portal', 'false', 'auto'],
+        value: 'auto', description: 'Enable emulated input support on Xwayland')
+ option('xnest', type: 'combo', choices: ['true', 'false', 'auto'], value: 'auto',
+--- a/include/meson.build
++++ b/include/meson.build
+@@ -441,9 +441,11 @@
+                configuration : xwin_data)
+ 
+ build_xwayland_glamor = build_glamor and gbm_dep.found()
++build_xwayland_dmabuf_passthrough = get_option('xwayland_dmabuf_passthrough') and build_dri3
+ 
+ xwayland_data = configuration_data()
+ xwayland_data.set('XWL_HAS_GLAMOR', build_xwayland_glamor ? '1' : false)
++xwayland_data.set('XWL_HAS_DMABUF_PASSTHROUGH', build_xwayland_dmabuf_passthrough ? '1' : false)
+ xwayland_data.set('XWL_HAS_LIBDECOR', have_libdecor ? '1' : false)
+ xwayland_data.set('XWL_HAS_XWAYLAND_EXTENSION', xwaylandproto_dep.found() ? '1' : false)
+ xwayland_data.set('XWL_HAS_EI', build_ei)
+--- a/include/xwayland-config.h.meson.in
++++ b/include/xwayland-config.h.meson.in
+@@ -7,6 +7,8 @@
+ /* Build glamor support for Xwayland */
+ #mesondefine XWL_HAS_GLAMOR
+ 
++#mesondefine XWL_HAS_DMABUF_PASSTHROUGH
++
+ /* Build Xwayland with libdecor support*/
+ #mesondefine XWL_HAS_LIBDECOR
+ 
 --- a/hw/xwayland/meson.build
 +++ b/hw/xwayland/meson.build
-@@ -128,6 +128,14 @@ if build_xwayland_glamor
+@@ -128,6 +128,14 @@
      xwayland_glamor += glamor
  endif
  
@@ -17,36 +51,6 @@ index 5855aca..bfb14a2 100644
  wayland_inc = [ inc, ]
  if build_glx
      wayland_inc += glx_inc
-diff --git a/hw/xwayland/xwayland-pixmap.c b/hw/xwayland/xwayland-pixmap.c
-index 8e929f0..b0a3099 100644
---- a/hw/xwayland/xwayland-pixmap.c
-+++ b/hw/xwayland/xwayland-pixmap.c
-@@ -36,6 +36,9 @@
- #ifdef XWL_HAS_GLAMOR
- #include "xwayland-glamor.h"
- #endif
-+#ifdef XWL_HAS_DMABUF_PASSTHROUGH
-+#include "xwayland-dmabuf-pixmap.h"
-+#endif
- #include "xwayland-types.h"
- #include "xwayland-pixmap.h"
- #include "xwayland-screen.h"
-@@ -65,6 +68,13 @@ xwl_pixmap_get(PixmapPtr pixmap)
- struct wl_buffer *
- xwl_pixmap_get_wl_buffer(PixmapPtr pixmap)
- {
-+#ifdef XWL_HAS_DMABUF_PASSTHROUGH
-+    struct wl_buffer *dmabuf_buffer =
-+        xwl_dmabuf_passthrough_get_wl_buffer(pixmap);
-+
-+    if (dmabuf_buffer)
-+        return dmabuf_buffer;
-+#endif
- #ifdef XWL_HAS_GLAMOR
-     struct xwl_screen *xwl_screen = xwl_screen_get(pixmap->drawable.pScreen);
- 
-diff --git a/hw/xwayland/xwayland-screen.c b/hw/xwayland/xwayland-screen.c
-index 6d35a18..0507ccc 100644
 --- a/hw/xwayland/xwayland-screen.c
 +++ b/hw/xwayland/xwayland-screen.c
 @@ -64,6 +64,9 @@
@@ -59,7 +63,7 @@ index 6d35a18..0507ccc 100644
  
  #ifdef MITSHM
  #include "shmint.h"
-@@ -1277,6 +1280,15 @@ xwl_screen_init(ScreenPtr pScreen, int argc, char **argv)
+@@ -1277,6 +1280,15 @@
          pScreen->DestroyPixmap = xwl_shm_destroy_pixmap;
      }
  
@@ -75,45 +79,99 @@ index 6d35a18..0507ccc 100644
      xwl_screen->RealizeWindow = pScreen->RealizeWindow;
      pScreen->RealizeWindow = xwl_realize_window;
  
-diff --git a/include/meson.build b/include/meson.build
-index 148fda4..8cef5af 100644
---- a/include/meson.build
-+++ b/include/meson.build
-@@ -441,9 +441,11 @@ configure_file(output : 'xwin-config.h',
-                configuration : xwin_data)
- 
- build_xwayland_glamor = build_glamor and gbm_dep.found()
-+build_xwayland_dmabuf_passthrough = get_option('xwayland_dmabuf_passthrough') and build_dri3
- 
- xwayland_data = configuration_data()
- xwayland_data.set('XWL_HAS_GLAMOR', build_xwayland_glamor ? '1' : false)
-+xwayland_data.set('XWL_HAS_DMABUF_PASSTHROUGH', build_xwayland_dmabuf_passthrough ? '1' : false)
- xwayland_data.set('XWL_HAS_LIBDECOR', have_libdecor ? '1' : false)
- xwayland_data.set('XWL_HAS_XWAYLAND_EXTENSION', xwaylandproto_dep.found() ? '1' : false)
- xwayland_data.set('XWL_HAS_EI', build_ei)
-diff --git a/include/xwayland-config.h.meson.in b/include/xwayland-config.h.meson.in
-index 17ca8fc..fa6f313 100644
---- a/include/xwayland-config.h.meson.in
-+++ b/include/xwayland-config.h.meson.in
-@@ -7,6 +7,8 @@
- /* Build glamor support for Xwayland */
- #mesondefine XWL_HAS_GLAMOR
- 
-+#mesondefine XWL_HAS_DMABUF_PASSTHROUGH
+--- a/hw/xwayland/xwayland-pixmap.c
++++ b/hw/xwayland/xwayland-pixmap.c
+@@ -36,6 +36,9 @@
+ #ifdef XWL_HAS_GLAMOR
+ #include "xwayland-glamor.h"
+ #endif
++#ifdef XWL_HAS_DMABUF_PASSTHROUGH
++#include "xwayland-dmabuf-pixmap.h"
++#endif
+ #include "xwayland-types.h"
+ #include "xwayland-pixmap.h"
+ #include "xwayland-screen.h"
+@@ -65,6 +68,13 @@
+ struct wl_buffer *
+ xwl_pixmap_get_wl_buffer(PixmapPtr pixmap)
+ {
++#ifdef XWL_HAS_DMABUF_PASSTHROUGH
++    struct wl_buffer *dmabuf_buffer =
++        xwl_dmabuf_passthrough_get_wl_buffer(pixmap);
 +
- /* Build Xwayland with libdecor support*/
- #mesondefine XWL_HAS_LIBDECOR
++    if (dmabuf_buffer)
++        return dmabuf_buffer;
++#endif
+ #ifdef XWL_HAS_GLAMOR
+     struct xwl_screen *xwl_screen = xwl_screen_get(pixmap->drawable.pScreen);
  
-diff --git a/meson_options.txt b/meson_options.txt
-index 5cd47e4..8589b56 100644
---- a/meson_options.txt
-+++ b/meson_options.txt
-@@ -6,6 +6,8 @@ option('xwayland', type: 'combo', choices: ['true', 'false', 'auto'], value: 'au
-        description: 'Enable Xwayland X server')
- option('glamor', type: 'combo', choices: ['true', 'false', 'auto'], value: 'auto',
-        description: 'Enable glamor (default yes for Xorg/Xwayland builds)')
-+option('xwayland_dmabuf_passthrough', type: 'boolean', value: false,
-+       description: 'Enable Xwayland DRI3 dma-buf passthrough backend for GPUs without a DRM device (e.g. mali_kbase)')
- option('xwayland_ei', type: 'combo', choices: ['socket', 'portal', 'false', 'auto'],
-        value: 'auto', description: 'Enable emulated input support on Xwayland')
- option('xnest', type: 'combo', choices: ['true', 'false', 'auto'], value: 'auto',
+--- a/present/present.c
++++ b/present/present.c
+@@ -72,9 +72,48 @@
+ {
+     ScreenPtr   screen = drawable->pScreen;
+     GCPtr       gc;
++    RegionPtr   clip;
++    RegionRec   srcbox;
++    BoxRec      box;
+ 
+     gc = GetScratchGC(drawable->depth, screen);
++
++    /* Clamp the copy to the area that exists in BOTH drawables. The
++     * update region is expressed against the destination window and
++     * can exceed the source pixmap when the two disagree on size
++     * (a compositor-driven resize racing queued presents); fb's
++     * CopyArea clips against the destination only and would read
++     * past the end of the source pixmap's storage -- fatal when the
++     * source is a dma-buf pixmap whose CPU mapping ends exactly at
++     * the buffer size. GPU-backed (glamor) sources never exposed
++     * this because they do not copy through fb at all.
++     *
++     * The clip region is heap-allocated because ChangeClip with
++     * CT_REGION takes ownership of the pointer (the scratch GC
++     * frees it when the clip is reset to CT_NONE below).
++     */
++    box.x1 = 0;
++    box.y1 = 0;
++    box.x2 = drawable->width;
++    box.y2 = drawable->height;
++    clip = RegionCreate(&box, 1);
++    box.x1 = x_off;
++    box.y1 = y_off;
++    box.x2 = x_off + pixmap->drawable.width;
++    box.y2 = y_off + pixmap->drawable.height;
++    RegionInit(&srcbox, &box, 1);
++    RegionIntersect(clip, clip, &srcbox);
++    RegionUninit(&srcbox);
+     if (update) {
++        RegionIntersect(clip, clip, update);
++        /* The caller's contract is that this function consumes the
++         * update region (it used to be freed via the scratch GC's
++         * clip); keep that contract now that the GC owns our clip.
++         */
++        RegionDestroy(update);
++    }
++
++    {
+         ChangeGCVal     changes[2];
+ 
+         changes[0].val = x_off;
+@@ -82,7 +121,7 @@
+         ChangeGC(serverClient, gc,
+                  GCClipXOrigin|GCClipYOrigin,
+                  changes);
+-        (*gc->funcs->ChangeClip)(gc, CT_REGION, update, 0);
++        (*gc->funcs->ChangeClip)(gc, CT_REGION, clip, 0);
+     }
+     ValidateGC(drawable, gc);
+     (void) (*gc->ops->CopyArea)(&pixmap->drawable,
+@@ -91,8 +130,7 @@
+                          0, 0,
+                          pixmap->drawable.width, pixmap->drawable.height,
+                          x_off, y_off);
+-    if (update)
+-        (*gc->funcs->ChangeClip)(gc, CT_NONE, NULL, 0);
++    (*gc->funcs->ChangeClip)(gc, CT_NONE, NULL, 0);
+     FreeScratchGC(gc);
+ }
+ 
