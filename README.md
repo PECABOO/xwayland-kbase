@@ -37,7 +37,9 @@ M0（后端骨架）已完成并本地验证，设计与里程碑见 [docs/desig
 
 - **M0 后端骨架 ✅**：可编译、`XWL_DMABUF_PASSTHROUGH=1` 选中启动、
   DRI3 1.2 已通告，DRI3Open/PixmapFromBuffer/BufferFromPixmap 探针全过
-- M1 直通打通（wl_buffer 呈现 + Present 通知闭环，GPU 出画）
+- **M1 直通打通 ✅（服务器侧）**：直通 pixmap 经 linux-dmabuf 包成
+  wl_buffer、Present flip 门槛通过、complete/idle 闭环在本地双模式验证；
+  真实 GPU 缓冲的导入与出画在 M2 真机验证
 - M2 真机应用（Debian Blender / Godot X11 后端）
 - M3 打磨（fence 语义、resize、健壮性）
 
