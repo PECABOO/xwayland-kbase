@@ -410,12 +410,29 @@ xwl_dmabuf_get_drawable_modifiers(DrawablePtr draw, uint32_t format,
                                   uint32_t *num_modifiers,
                                   uint64_t **modifiers)
 {
-    (void) draw;
-    (void) format;
+    /* Do NOT stub this out: stock loaders and Mesa's X11 WSI treat a
+     * failure here as "server has no DRI3 modifiers support" and
+     * silently fall back to a non-DRI3 present path, never calling
+     * pixmap_from_fds at all. (Lorie gets away with a FalseNoop only
+     * because its clients use the fork's raw mode, which skips this
+     * negotiation.) Advertise the same set as get_modifiers.
+     */
+    static uint64_t supported_modifiers[] = {
+        DRM_FORMAT_MOD_INVALID,
+        DRM_FORMAT_MOD_LINEAR,
+    };
 
-    *num_modifiers = 0;
-    *modifiers = NULL;
-    return FALSE;
+    (void) draw;
+
+    if (format != DRM_FORMAT_XRGB8888 && format != DRM_FORMAT_ARGB8888) {
+        *num_modifiers = 0;
+        *modifiers = NULL;
+        return TRUE;
+    }
+
+    *num_modifiers = ARRAY_SIZE(supported_modifiers);
+    *modifiers = supported_modifiers;
+    return TRUE;
 }
 
 static Bool
