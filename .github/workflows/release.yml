@@ -31,3 +31,4 @@ jobs:
           name: ${{ inputs.version || github.ref_name }}
           files: |
             anland-xwayland-kbase/*.deb
+            anland-xwayland-kbase/*.pkg.tar.zst
