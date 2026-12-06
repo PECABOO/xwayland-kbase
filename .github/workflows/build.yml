@@ -1,0 +1,39 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build-deb:
+    # Native arm64 runner (free for public repos): the patched Xwayland
+    # targets aarch64 (Dimensity / Mali-G925 devices).
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build pkg-config patch curl \
+            libxkbfile-dev libxfont-dev libxcvt-dev libxshmfence-dev \
+            libxau-dev libxdmcp-dev libfontenc-dev x11proto-dev \
+            libdrm-dev libpixman-1-dev libxml2-dev libffi-dev \
+            libexpat1-dev wayland-protocols mesa-common-dev dpkg-dev
+
+      - name: Build and package
+        # build.sh builds its own wayland/xorgproto/wayland-protocols
+        # into work/deps when the system ones are too old for upstream
+        # xserver, so the runner's versions are not a problem.
+        run: |
+          bash build.sh
+          bash package.sh deb
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: anland-xwayland-kbase
+          path: anland-xwayland-kbase_*.deb
+          if-no-files-found: error
