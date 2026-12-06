@@ -56,28 +56,46 @@ if need wayland-protocols 1.38; then
 fi
 
 if [ "${1:-}" = "--clean" ]; then
-    rm -rf "$WORK/xserver"
+    rm -rf "$WORK/xserver" "$WORK/xserver-pristine"
 fi
-# Fetch only the pinned commit (shallow) instead of the full history:
-# the download is far smaller and much less likely to break mid-transfer
-# on a phone network. Retried automatically; a partial or corrupt tree
-# from an earlier attempt is discarded and refetched.
-if ! git -C "$WORK/xserver" rev-parse -q --verify "$XSERVER_COMMIT^{commit}" >/dev/null 2>&1; then
-    rm -rf "$WORK/xserver"
-    mkdir -p "$WORK/xserver"
-    git -C "$WORK/xserver" init -q
-    git -C "$WORK/xserver" remote add origin https://gitlab.freedesktop.org/xorg/xserver.git
-    n=0
-    until git -C "$WORK/xserver" fetch -q --depth 1 origin "$XSERVER_COMMIT"; do
-        n=$((n+1))
-        [ $n -ge 3 ] && { echo "fetch failed: xserver@$XSERVER_COMMIT" >&2; exit 1; }
-        echo "fetch interrupted, retrying ($n/3)..." >&2
-        sleep 2
-    done
-    git -C "$WORK/xserver" checkout -q FETCH_HEAD
+# The xserver sources come from GitLab's archive tarball of the pinned
+# commit (5.6 MB) instead of a git clone/fetch: some networks (proxies,
+# phone tethering) mangle large git pack transfers, which shows up as
+# "did not receive expected object" from fetch-pack. A plain HTTPS
+# download with resume is far more robust there. A pristine copy is
+# kept so reruns can undo the patch step without re-downloading.
+XSERVER_TARBALL=$WORK/xserver-$XSERVER_COMMIT.tar.gz
+if [ ! -d "$WORK/xserver-pristine" ]; then
+    if [ ! -f "$XSERVER_TARBALL" ] || ! tar tzf "$XSERVER_TARBALL" >/dev/null 2>&1; then
+        rm -f "$XSERVER_TARBALL"
+        n=0
+        until curl -fSL --retry 3 -C - -o "$XSERVER_TARBALL" \
+                "https://gitlab.freedesktop.org/xorg/xserver/-/archive/$XSERVER_COMMIT/xserver-$XSERVER_COMMIT.tar.gz" \
+              && tar tzf "$XSERVER_TARBALL" >/dev/null 2>&1; do
+            n=$((n+1))
+            [ $n -ge 5 ] && { echo "download failed: xserver tarball" >&2; exit 1; }
+            echo "download interrupted, resuming ($n/5)..." >&2
+            sleep 2
+        done
+    fi
+    mkdir -p "$WORK/xserver-pristine"
+    tar xzf "$XSERVER_TARBALL" -C "$WORK/xserver-pristine" --strip-components=1
 fi
+mkdir -p "$WORK/xserver"
+if [ ! -f "$WORK/xserver/meson.build" ]; then
+    cp -a "$WORK/xserver-pristine/." "$WORK/xserver/"
+fi
+# Restore the files the integration patch touches (and drop the copied
+# backend sources) so the patch applies cleanly on every run, while
+# keeping the meson build directory for incremental rebuilds.
+for f in meson_options.txt include/meson.build \
+         include/xwayland-config.h.meson.in hw/xwayland/meson.build \
+         hw/xwayland/xwayland-screen.c hw/xwayland/xwayland-pixmap.c; do
+    cp "$WORK/xserver-pristine/$f" "$WORK/xserver/$f"
+done
+rm -f "$WORK/xserver/hw/xwayland/xwayland-dmabuf-pixmap.c" \
+      "$WORK/xserver/hw/xwayland/xwayland-dmabuf-pixmap.h"
 cd "$WORK/xserver"
-git checkout -q -- . 2>/dev/null || true
 
 cp "$ROOT"/src/xwayland-dmabuf-pixmap.c "$ROOT"/src/xwayland-dmabuf-pixmap.h \
     hw/xwayland/
