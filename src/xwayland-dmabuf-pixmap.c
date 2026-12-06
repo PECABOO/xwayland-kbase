@@ -491,12 +491,16 @@ xwl_dmabuf_registry_global(void *data, struct wl_registry *registry,
 {
     struct xwl_dmabuf_screen *state = data;
 
-    (void) version;
-
     if (strcmp(interface, zwp_linux_dmabuf_v1_interface.name) == 0) {
-        /* create_immed exists since version 1; nothing newer is needed. */
+        /* create_immed is method 3 of the params interface, added in
+         * zwp_linux_dmabuf_v1 version 2. Binding version 1 makes
+         * strict compositors (smithay) kill the connection with
+         * "invalid method 3 (since 1 < 2)" on the first presented
+         * frame, so bind version 2 (every compositor in scope --
+         * weston, smithay -- advertises at least that). */
         state->dmabuf = wl_registry_bind(registry, id,
-                                         &zwp_linux_dmabuf_v1_interface, 1);
+                                         &zwp_linux_dmabuf_v1_interface,
+                                         version < 2 ? version : 2);
     }
 }
 
