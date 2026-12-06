@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #
 # package.sh — stage the built Xwayland into an install tree and,
-# optionally, a .deb.
+# optionally, a native package.
 #
 # Usage:
 #   ./package.sh           stage into ./stage (runs ./build.sh first
 #                          if the binary is missing)
 #   ./package.sh deb       also produce a .deb next to this script
+#   ./package.sh arch      also produce a .pkg.tar.zst
+#   ./package.sh all       both packages
 #
 # Install layout (identical to what anland-mali's producer expects):
 #   usr/lib/anland/xwayland-kbase/Xwayland.bin   the patched server
@@ -36,11 +38,12 @@ cp "$HERE/packaging/Xwayland" "$ROOT/bin/Xwayland"
 chmod +x "$ROOT/bin/Xwayland" "$ROOT/Xwayland.bin"
 echo "package: staged into $STAGE"
 
-if [[ ${1:-} == deb ]]; then
+make_deb() {
     command -v dpkg-deb >/dev/null 2>&1 || {
         echo "package: dpkg-deb not found" >&2; exit 1; }
+    local arch
     arch=$(dpkg --print-architecture 2>/dev/null || echo arm64)
-    pkgroot=$HERE/pkg-deb
+    local pkgroot=$HERE/pkg-deb
     rm -rf "$pkgroot"
     mkdir -p "$pkgroot/DEBIAN"
     cp -a "$STAGE"/. "$pkgroot"/
@@ -60,7 +63,62 @@ Description: Xwayland with DRI3 dma-buf passthrough for Mali kbase
  before starting the compositor so xwayland-satellite launches this
  server instead of the distro one.
 EOF
-    out=$HERE/anland-xwayland-kbase_${VERSION}_${arch}.deb
+    local out=$HERE/anland-xwayland-kbase_${VERSION}_${arch}.deb
     dpkg-deb --build "$pkgroot" "$out"
     echo "package: $out"
-fi
+}
+
+make_arch() {
+    local pkgroot=$HERE/pkg-arch
+    rm -rf "$pkgroot"
+    mkdir -p "$pkgroot"
+    cp -a "$STAGE"/. "$pkgroot"/
+    local size
+    size=$(du -sb "$pkgroot" | cut -f1)
+    cat >"$pkgroot/.PKGINFO" <<EOF
+pkgname = anland-xwayland-kbase
+pkgbase = anland-xwayland-kbase
+pkgver = $VERSION-1
+pkgdesc = Xwayland with DRI3 dma-buf passthrough for Mali kbase (Anland, Dimensity/Mali-G925)
+url = https://github.com/eMoonT/xwayland-kbase
+builddate = $(date +%s)
+packager = eMoonT
+size = $size
+arch = aarch64
+license = MIT
+depend = glibc
+depend = libxkbfile
+depend = libxfont2
+depend = libxcvt
+depend = libxshmfence
+depend = libxau
+depend = libxdmcp
+depend = libfontenc
+depend = pixman
+depend = libdrm
+depend = wayland
+EOF
+    local out=$HERE/anland-xwayland-kbase-${VERSION}-1-aarch64.pkg.tar.zst
+    local members=(.PKGINFO usr)
+    if command -v bsdtar >/dev/null 2>&1; then
+        (cd "$pkgroot" && bsdtar -czf .MTREE --format=mtree \
+            --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' \
+            .PKGINFO usr)
+        members=(.PKGINFO .MTREE usr)
+    fi
+    if command -v zstd >/dev/null 2>&1; then
+        (cd "$pkgroot" && tar --zstd -cf "$out" "${members[@]}")
+    else
+        (cd "$pkgroot" && tar -cf "${out%.zst}" "${members[@]}")
+        out=${out%.zst}
+    fi
+    echo "package: $out"
+}
+
+case ${1:-} in
+    '') ;;
+    deb) make_deb ;;
+    arch) make_arch ;;
+    all) make_deb; make_arch ;;
+    *) echo "package: unknown mode: $1 (deb|arch|all)" >&2; exit 1 ;;
+esac
