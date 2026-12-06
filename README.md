@@ -1,0 +1,48 @@
+# xwayland-kbase
+
+给 Xwayland 补上 **DRI3 dma-buf 直通**：在没有 DRM render node、GPU 只暴露为
+`/dev/mali0`（mali_kbase CSF）的设备上，让 X11 的 GL/Vulkan 应用也能把自己渲染的
+dma-buf 直接递给 X 服务器呈现。
+
+目标场景：天玑 9400+ 上的 [Anland](https://github.com/eMoonT/anland-mali)
+（Droidspaces + niri）。原生 Wayland 链路（PanVK 原生 WSI → linux-dmabuf → niri）
+已经跑通，唯独 X11 应用死在 DRI3 上：原版 Xwayland 的 DRI3 实现锚在 glamor/GBM 的
+DRM 设备上，本机根本没有 `/dev/dri`。症状包括 Mesa 的 `DRI3 not available`、
+Godot 的 `None of the devices supports both graphics and present queues`，以及
+Debian 版 Blender（X11-only 构建）无法使用。
+
+## 思路
+
+- **客户端不用改**：Alhkxsj/mesa fork 的 `PANVK_KBASE_DRI3=raw` 已经让它的 dri3
+  loader 与 PanVK X11 WSI 不依赖 DRM 设备（用 `/dev/mali0` + 原始 dma-buf）。
+- **服务器侧照 Lorie 的做法**：Termux:X11 的 Lorie DDX 证明了无 DRM 的 DRI3 完全
+  可行——它只注册 xserver 标准的 `dri3_screen_info` 钩子，pixmap 直接包裹客户端
+  传来的 fd，呈现端直接消费该缓冲，不经 GPU 拷贝、不需要改 xserver 核心。
+- **本仓库做的事**：给上游 Xwayland 新增一个与 GBM 并列的 dma-buf 直通后端：
+  `pixmap_from_fds` 只存 fd 不做 GBM 导入，窗口呈现时用 linux-dmabuf 把同一块
+  dma-buf 包装成 wl_buffer 交给合成器。Anland 本体（daemon/consumer/producer）
+  零改动，补丁版 Xwayland 直接替换 xwayland-satellite 现在拉起的原版二进制。
+
+数据流（目标态）：
+
+```
+X 应用 ──DRI3 PixmapFromBuffer(dma-buf)──► Xwayland（直通后端）
+    ──wl_buffer(linux-dmabuf)──► xwayland-satellite ──► niri
+    ──► Anland producer/consumer ──► 手机屏幕
+```
+
+## 状态
+
+设计阶段。源码级调研已完成，设计与里程碑见 [docs/design.md](docs/design.md)：
+
+- M0 后端骨架（可编译、可选中启动、DRI3 已通告）
+- M1 直通打通（pixmap 透传 + wl_buffer 呈现，小程序验证 GPU 出画）
+- M2 真机应用（Debian Blender / Godot X11 后端）
+- M3 打磨（fence 语义、resize、健壮性）
+
+## 参考
+
+- 上游 xserver：`dri3/`、`hw/xwayland/xwayland-glamor-gbm.c`、
+  `hw/xwayland/xwayland-dmabuf.c`、`hw/xwayland/xwayland-present.c`
+- termux/termux-x11 的 Lorie DDX：`lorie/src/main/cpp/lorie/xserver/InitOutput.c`
+- Alhkxsj/mesa（pin `94381072`）的 kbase 客户端行为
