@@ -40,7 +40,17 @@ M0（后端骨架）已完成并本地验证，设计与里程碑见 [docs/desig
 - **M1 直通打通 ✅（服务器侧）**：直通 pixmap 经 linux-dmabuf 包成
   wl_buffer、Present flip 门槛通过、complete/idle 闭环在本地双模式验证；
   真实 GPU 缓冲的导入与出画在 M2 真机验证
-- M2 真机应用（Debian Blender / Godot X11 后端）
+- **M2 真机应用 ✅（2026-12-06，天玑 9400+ / Mali-G925）**：经
+  xwayland-satellite + niri + Anland 全链路实测——glmark2-es2 持续
+  动画（首场景 5441 FPS）、vkcube 旋转正常、Godot 4.3 编辑器与运行
+  时（X11 + Vulkan）完整出画、GLX 直通 zink 上下文可用（glxinfo
+  验证）。呈现定版为**拷贝路径**（`XWL_KBASE_NO_FLIP=1`）：satellite
+  对零拷贝转发的 dmabuf 缓冲从不释放，flip 会饿死客户端；pixmap
+  带 CPU 映射后走 Present 拷贝路径则循环通畅。`XWL_KBASE_NO_OPEN=1`
+  同为必需（回 BadMatch，fork 的 EGL 才走 raw 分支）。Blender(GL)
+  能启动并渲染对话框，但完整启动被 PanVK 的顶点级 SSBO 上限
+  （GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS=0，Mali 分块架构限制）
+  挡住，属驱动层问题、与本链路无关
 - M3 打磨（fence 语义、resize、健壮性）
 
 ## 构建与验证
