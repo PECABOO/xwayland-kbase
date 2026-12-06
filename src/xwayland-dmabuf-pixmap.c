@@ -39,10 +39,12 @@
  *
  * Modeled on Lorie's dri3_screen_info (termux-x11, InitOutput.c):
  * version 2, minimal formats/modifiers, no syncobj (DRI3 1.2 xshmfence
- * fences are handled by the core). Unlike Lorie we do provide open_client,
- * handing the client a dup of the kbase device node: raw-mode clients
- * ignore its semantics, but it lets more loaders proceed to the pixmap
- * stage instead of dying on DRI3Open.
+ * fences are handled by the core). Like Lorie, open_client refuses by
+ * default: the forked Mesa raw path takes its device from
+ * PANVK_KBASE_DEVICE, and handing out a real fd sends the EGL dri2
+ * loader down its standard branch, which fails on the non-DRM mali
+ * node. XWL_KBASE_OPEN_DEVICE=1 restores the fd handout for clients
+ * that use the standard DRI3 path.
  */
 
 #include <xwayland-config.h>
@@ -279,18 +281,21 @@ xwl_dmabuf_open_client(ClientPtr client, ScreenPtr screen,
     (void) screen;
     (void) provider;
 
-    if (getenv("XWL_KBASE_NO_OPEN")) {
-        /* Lorie (Termux:X11) registers no open hook at all, and the
-         * forked Mesa raw path is built for exactly that: clients
-         * get their device from PANVK_KBASE_DEVICE, not from the
-         * server. Answering Open successfully makes the EGL dri2
-         * loader take its standard branch, which then fails to
-         * create a screen from the non-DRM mali fd and silently
-         * degrades to offscreen rendering. This toggle emulates
-         * Lorie for comparison. */
+    if (!getenv("XWL_KBASE_OPEN_DEVICE")) {
+        /* Default: refuse, like Lorie (Termux:X11), which registers
+         * no open hook at all. The forked Mesa raw path is built for
+         * exactly that: clients get their device from
+         * PANVK_KBASE_DEVICE, not from the server. Answering Open
+         * successfully makes the EGL dri2 loader take its standard
+         * branch, which then fails to create a screen from the
+         * non-DRM mali fd and silently degrades to offscreen
+         * rendering (black windows on device, 2026-12-06).
+         * XWL_KBASE_OPEN_DEVICE=1 opts back into handing out the
+         * device fd, for clients that use the standard DRI3 path.
+         */
         if (xwl_dmabuf_debug())
             ErrorF("xwayland-kbase: open_client -> BadMatch "
-                   "(XWL_KBASE_NO_OPEN)\n");
+                   "(default; XWL_KBASE_OPEN_DEVICE not set)\n");
         return BadMatch;
     }
 
@@ -385,15 +390,6 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
      * pixels. Raw-mode dma-bufs are directly mmap-able by design
      * (that is what the 1274 marker promises); if a buffer is not,
      * keep the pixmap flip-only instead of failing it.
-     *
-     * The mapping ends exactly at the buffer size, which makes it
-     * the only pixmap storage in the server with a hard boundary:
-     * some fb/pixman consumer overruns presented pixmaps by a
-     * bounded amount (invisible on malloc-backed pixmaps, whose
-     * allocator slack absorbs it; a segfault in pixman's 8888 blit
-     * here). Reserve scratch pages right after the mapping so such
-     * an overrun lands in slack instead of faulting, and poison
-     * them so the destroy path can measure how far writes got.
      */
     {
         off_t size = lseek(fd, 0, SEEK_END);
@@ -407,24 +403,11 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
                 screen->ModifyPixmapHeader(pixmap, width, height,
                                            depth, bpp, strides[0],
                                            (char *) map + offsets[0])) {
-                size_t rounded = ((size_t) size + 4095) & ~4095UL;
-                void *slack = mmap((char *) map + rounded, 2UL << 20,
-                                   PROT_READ | PROT_WRITE,
-                                   MAP_PRIVATE | MAP_ANONYMOUS |
-                                   MAP_FIXED_NOREPLACE, -1, 0);
-
                 priv->map = map;
                 priv->map_size = (size_t) size;
-                if (slack != MAP_FAILED) {
-                    memset(slack, 0xAB, 2UL << 20);
-                    priv->slack = slack;
-                    priv->slack_size = 2UL << 20;
-                }
                 if (xwl_dmabuf_debug())
-                    ErrorF("xwayland-kbase: pixmap %p mapped %lld bytes, "
-                           "slack %s\n", (void *) pixmap,
-                           (long long) size,
-                           priv->slack ? "2MB" : "unavailable");
+                    ErrorF("xwayland-kbase: pixmap %p mapped %lld bytes\n",
+                           (void *) pixmap, (long long) size);
             } else if (map != MAP_FAILED) {
                 munmap(map, (size_t) size);
             }
@@ -567,22 +550,6 @@ xwl_dmabuf_destroy_pixmap(PixmapPtr pixmap)
     if (priv && last_ref) {
         if (priv->buffer)
             wl_buffer_destroy(priv->buffer);
-        if (priv->slack) {
-            /* Report how far writes into the guard pages got: this
-             * measures the fb/pixman overrun the slack absorbs.
-             */
-            const unsigned char *p = priv->slack;
-            size_t i, last = 0;
-
-            for (i = 0; i < priv->slack_size; i++)
-                if (p[i] != 0xAB)
-                    last = i + 1;
-            if (last && xwl_dmabuf_debug())
-                ErrorF("xwayland-kbase: pixmap %p slack touched up to "
-                       "%zu bytes past the dma-buf mapping\n",
-                       (void *) pixmap, last);
-            munmap(priv->slack, priv->slack_size);
-        }
         if (priv->map)
             munmap(priv->map, priv->map_size);
         close(priv->fd);
@@ -643,15 +610,20 @@ xwl_dmabuf_passthrough_init(ScreenPtr screen)
     struct xwl_dmabuf_screen *state;
     struct wl_registry *registry;
 
-    if (!getenv("XWL_DMABUF_PASSTHROUGH"))
-        return TRUE;
-
+    /* Register the private keys unconditionally: the dispatch in
+     * xwayland-pixmap.c calls our getter even when the backend is
+     * disabled, and looking up an unregistered key asserts in
+     * assertion-enabled builds.
+     */
     if (!dixRegisterPrivateKey(&xwl_dmabuf_pixmap_private_key,
                                PRIVATE_PIXMAP, 0))
         return FALSE;
     if (!dixRegisterPrivateKey(&xwl_dmabuf_screen_private_key,
                                PRIVATE_SCREEN, 0))
         return FALSE;
+
+    if (!getenv("XWL_DMABUF_PASSTHROUGH"))
+        return TRUE;
 
     state = calloc(1, sizeof(*state));
     if (!state)
