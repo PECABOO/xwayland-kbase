@@ -41,8 +41,6 @@ struct xwl_dmabuf_pixmap {
     Bool buffer_failed;         /* compositor rejected the dma-buf once */
     void *map;                  /* CPU mapping of the dma-buf, or NULL */
     size_t map_size;            /* length of map */
-    void *slack;                /* guard/scratch pages after map, or NULL */
-    size_t slack_size;          /* length of slack */
 };
 
 /* Register the DRI3 dma-buf passthrough provider on this screen.
