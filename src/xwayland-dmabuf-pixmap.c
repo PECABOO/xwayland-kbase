@@ -33,9 +33,9 @@
  * forks (PANVK_KBASE_DRI3=raw) already implement on the client half, and
  * that Termux:X11's Lorie DDX proved on the server half: pixmaps wrap the
  * client's dma-buf fd directly, no GBM import, no GPU copy in the server.
- * Presentation (wrapping the dma-buf as a wl_buffer for the compositor)
- * hooks into the window-buffer path in a later milestone; this file owns
- * the DRI3 provider registration and the pixmap bookkeeping.
+ * Presentation wraps the same dma-buf as a wl_buffer (linux-dmabuf) for
+ * the compositor; see xwl_dmabuf_passthrough_get_wl_buffer() below, which
+ * the pixmap-to-buffer dispatch in xwayland-pixmap.c consults first.
  *
  * Modeled on Lorie's dri3_screen_info (termux-x11, InitOutput.c):
  * version 2, minimal formats/modifiers, no syncobj (DRI3 1.2 xshmfence
@@ -63,11 +63,25 @@
 
 #include <dri3.h>
 
+#include "xwayland-pixmap.h"
+#include "xwayland-screen.h"
+
+#include "linux-dmabuf-unstable-v1-client-protocol.h"
+
 #include "xwayland-dmabuf-pixmap.h"
 
 static DevPrivateKeyRec xwl_dmabuf_pixmap_private_key;
+static DevPrivateKeyRec xwl_dmabuf_screen_private_key;
 
 static DestroyPixmapProcPtr xwl_dmabuf_saved_destroy_pixmap;
+
+/* Per-screen backend state. The stock xwl_screen->dmabuf is only set up
+ * by the glamor/GBM dmabuf feedback code, so the passthrough backend
+ * binds the compositor's linux-dmabuf global itself (see init below).
+ */
+struct xwl_dmabuf_screen {
+    struct zwp_linux_dmabuf_v1 *dmabuf;
+};
 
 static const char *
 xwl_dmabuf_device_path(void)
@@ -82,6 +96,114 @@ xwl_dmabuf_pixmap_get(PixmapPtr pixmap)
 {
     return dixLookupPrivate(&pixmap->devPrivates,
                             &xwl_dmabuf_pixmap_private_key);
+}
+
+static struct xwl_dmabuf_screen *
+xwl_dmabuf_screen_get(ScreenPtr screen)
+{
+    return dixLookupPrivate(&screen->devPrivates,
+                            &xwl_dmabuf_screen_private_key);
+}
+
+static void
+xwl_dmabuf_buffer_release(void *data, struct wl_buffer *wl_buffer)
+{
+    /* Hand over to the pixmap release-callback registry: this is what
+     * drives PresentIdleNotify and window-buffer recycling.
+     */
+    xwl_pixmap_buffer_release_cb(data, wl_buffer);
+}
+
+static const struct wl_buffer_listener xwl_dmabuf_buffer_listener = {
+    .release = xwl_dmabuf_buffer_release,
+};
+
+static void
+xwl_dmabuf_params_created(void *data,
+                          struct zwp_linux_buffer_params_v1 *params,
+                          struct wl_buffer *wl_buffer)
+{
+    /* Unused: buffers are created with create_immed, so the compositor
+     * never sends this event. */
+    (void) data;
+    (void) params;
+    (void) wl_buffer;
+}
+
+static void
+xwl_dmabuf_params_failed(void *data,
+                         struct zwp_linux_buffer_params_v1 *params)
+{
+    PixmapPtr pixmap = data;
+    struct xwl_dmabuf_pixmap *priv = xwl_dmabuf_pixmap_get(pixmap);
+
+    (void) params;
+
+    if (!priv)
+        return;
+
+    /* Only mark the pixmap: the wl_buffer may already have been handed
+     * to the present/window code, and destroying a proxy that other
+     * layers still reference (or that the compositor still has attached)
+     * is a use-after-free. The buffer is destroyed with the pixmap; the
+     * flag just keeps it from being handed out again.
+     */
+    ErrorF("xwayland-kbase: compositor rejected dma-buf of pixmap %p, "
+           "no longer handing it out\n", (void *) pixmap);
+    priv->buffer_failed = TRUE;
+}
+
+static const struct zwp_linux_buffer_params_v1_listener
+    xwl_dmabuf_params_listener = {
+    .created = xwl_dmabuf_params_created,
+    .failed = xwl_dmabuf_params_failed,
+};
+
+struct wl_buffer *
+xwl_dmabuf_passthrough_get_wl_buffer(PixmapPtr pixmap)
+{
+    struct xwl_dmabuf_pixmap *priv = xwl_dmabuf_pixmap_get(pixmap);
+    struct xwl_dmabuf_screen *state;
+    struct zwp_linux_buffer_params_v1 *params;
+    uint32_t format;
+
+    if (!priv || priv->buffer_failed)
+        return NULL;
+
+    if (priv->buffer)
+        return priv->buffer;
+
+    state = xwl_dmabuf_screen_get(pixmap->drawable.pScreen);
+    if (!state || !state->dmabuf)
+        return NULL;
+
+    format = drm_format_for_depth(pixmap->drawable.depth,
+                                  pixmap->drawable.bitsPerPixel);
+    if (!format)
+        return NULL;
+
+    params = zwp_linux_dmabuf_v1_create_params(state->dmabuf);
+    if (!params)
+        return NULL;
+
+    zwp_linux_buffer_params_v1_add_listener(params,
+                                            &xwl_dmabuf_params_listener,
+                                            pixmap);
+    zwp_linux_buffer_params_v1_add(params, priv->fd, 0,
+                                   priv->offset, priv->stride,
+                                   priv->modifier >> 32,
+                                   priv->modifier & 0xffffffff);
+    priv->buffer = zwp_linux_buffer_params_v1_create_immed(
+        params,
+        pixmap->drawable.width, pixmap->drawable.height,
+        format, 0);
+    zwp_linux_buffer_params_v1_destroy(params);
+
+    if (priv->buffer)
+        wl_buffer_add_listener(priv->buffer,
+                               &xwl_dmabuf_buffer_listener, pixmap);
+
+    return priv->buffer;
 }
 
 static int
@@ -136,7 +258,7 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
         return NULL;
     }
 
-    priv = malloc(sizeof(*priv));
+    priv = calloc(1, sizeof(*priv));
     if (!priv) {
         screen->DestroyPixmap(pixmap);
         close(fd);
@@ -236,6 +358,8 @@ xwl_dmabuf_destroy_pixmap(PixmapPtr pixmap)
     if (priv) {
         dixSetPrivate(&pixmap->devPrivates,
                       &xwl_dmabuf_pixmap_private_key, NULL);
+        if (priv->buffer)
+            wl_buffer_destroy(priv->buffer);
         close(priv->fd);
         free(priv);
     }
@@ -256,15 +380,73 @@ static dri3_screen_info_rec xwl_dmabuf_dri3_info = {
     .get_drawable_modifiers = xwl_dmabuf_get_drawable_modifiers,
 };
 
+static void
+xwl_dmabuf_registry_global(void *data, struct wl_registry *registry,
+                           uint32_t id, const char *interface,
+                           uint32_t version)
+{
+    struct xwl_dmabuf_screen *state = data;
+
+    (void) version;
+
+    if (strcmp(interface, zwp_linux_dmabuf_v1_interface.name) == 0) {
+        /* create_immed exists since version 1; nothing newer is needed. */
+        state->dmabuf = wl_registry_bind(registry, id,
+                                         &zwp_linux_dmabuf_v1_interface, 1);
+    }
+}
+
+static void
+xwl_dmabuf_registry_global_remove(void *data, struct wl_registry *registry,
+                                  uint32_t id)
+{
+    (void) data;
+    (void) registry;
+    (void) id;
+}
+
+static const struct wl_registry_listener xwl_dmabuf_registry_listener = {
+    .global = xwl_dmabuf_registry_global,
+    .global_remove = xwl_dmabuf_registry_global_remove,
+};
+
 Bool
 xwl_dmabuf_passthrough_init(ScreenPtr screen)
 {
+    struct xwl_screen *xwl_screen = xwl_screen_get(screen);
+    struct xwl_dmabuf_screen *state;
+    struct wl_registry *registry;
+
     if (!getenv("XWL_DMABUF_PASSTHROUGH"))
         return TRUE;
 
     if (!dixRegisterPrivateKey(&xwl_dmabuf_pixmap_private_key,
                                PRIVATE_PIXMAP, 0))
         return FALSE;
+    if (!dixRegisterPrivateKey(&xwl_dmabuf_screen_private_key,
+                               PRIVATE_SCREEN, 0))
+        return FALSE;
+
+    state = calloc(1, sizeof(*state));
+    if (!state)
+        return FALSE;
+    dixSetPrivate(&screen->devPrivates,
+                  &xwl_dmabuf_screen_private_key, state);
+
+    /* Find the compositor's linux-dmabuf global with our own registry
+     * roundtrip: the stock binding lives in the glamor-only dmabuf
+     * feedback code and never runs in this configuration.
+     */
+    registry = wl_display_get_registry(xwl_screen->display);
+    if (registry) {
+        wl_registry_add_listener(registry,
+                                 &xwl_dmabuf_registry_listener, state);
+        wl_display_roundtrip(xwl_screen->display);
+        wl_registry_destroy(registry);
+    }
+    if (!state->dmabuf)
+        ErrorF("xwayland-kbase: compositor offers no linux-dmabuf, "
+               "DRI3 pixmaps will use shm presentation\n");
 
     xwl_dmabuf_saved_destroy_pixmap = screen->DestroyPixmap;
     screen->DestroyPixmap = xwl_dmabuf_destroy_pixmap;
