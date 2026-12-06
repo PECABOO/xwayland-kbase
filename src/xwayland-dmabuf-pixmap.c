@@ -70,6 +70,16 @@
 
 #include "xwayland-dmabuf-pixmap.h"
 
+/* Termux:X11 and Winlator X servers use 1274 as a private marker
+ * modifier for a directly mmap-able raw FD (see the forked Mesa
+ * wsi_common_x11.c, x11_image_init). It is deliberately not a real
+ * DRM format modifier; its layout semantics are LINEAR. The kbase
+ * WSI in PANVK_KBASE_DRI3=raw mode creates every swapchain pixmap
+ * with it, so rejecting it breaks all raw-mode clients. Accept it
+ * in pixmap_from_fds and translate it to LINEAR before talking to
+ * the compositor, which would not know the marker. */
+#define XWL_DMABUF_RAW_FD_MODIFIER 1274
+
 static DevPrivateKeyRec xwl_dmabuf_pixmap_private_key;
 static DevPrivateKeyRec xwl_dmabuf_screen_private_key;
 
@@ -215,10 +225,16 @@ xwl_dmabuf_passthrough_get_wl_buffer(PixmapPtr pixmap)
     zwp_linux_buffer_params_v1_add_listener(params,
                                             &xwl_dmabuf_params_listener,
                                             pixmap);
-    zwp_linux_buffer_params_v1_add(params, priv->fd, 0,
-                                   priv->offset, priv->stride,
-                                   priv->modifier >> 32,
-                                   priv->modifier & 0xffffffff);
+    {
+        uint64_t wl_modifier = priv->modifier ==
+            XWL_DMABUF_RAW_FD_MODIFIER ? DRM_FORMAT_MOD_LINEAR :
+            priv->modifier;
+
+        zwp_linux_buffer_params_v1_add(params, priv->fd, 0,
+                                       priv->offset, priv->stride,
+                                       wl_modifier >> 32,
+                                       wl_modifier & 0xffffffff);
+    }
     priv->buffer = zwp_linux_buffer_params_v1_create_immed(
         params,
         pixmap->drawable.width, pixmap->drawable.height,
@@ -284,7 +300,8 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
         return NULL;
     }
     if (modifier != DRM_FORMAT_MOD_INVALID &&
-        modifier != DRM_FORMAT_MOD_LINEAR) {
+        modifier != DRM_FORMAT_MOD_LINEAR &&
+        modifier != XWL_DMABUF_RAW_FD_MODIFIER) {
         if (xwl_dmabuf_debug())
             ErrorF("xwayland-kbase: pixmap_from_fds REJECT: modifier "
                    "0x%llx (%ux%u)\n",
