@@ -1,0 +1,53 @@
+/*
+ * Copyright © 2026 eMoonT
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+ * OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+
+#ifndef XWAYLAND_DMABUF_PIXMAP_H
+#define XWAYLAND_DMABUF_PIXMAP_H
+
+#include <xwayland-config.h>
+
+#include "pixmapstr.h"
+
+/* Metadata the passthrough backend keeps for a DRI3 pixmap whose backing
+ * store is a client-owned dma-buf (see xwayland-dmabuf-pixmap.c).
+ */
+struct xwl_dmabuf_pixmap {
+    int fd;                     /* our dup of the client's dma-buf fd */
+    uint32_t stride;
+    uint32_t offset;
+    uint64_t modifier;
+};
+
+/* Register the DRI3 dma-buf passthrough provider on this screen.
+ *
+ * Only takes effect when the environment variable XWL_DMABUF_PASSTHROUGH
+ * is set; returns TRUE (without doing anything) otherwise, so the backend
+ * can never disturb a stock Xwayland run.
+ */
+Bool xwl_dmabuf_passthrough_init(ScreenPtr screen);
+
+/* Fetch the passthrough metadata of a pixmap, or NULL when the pixmap is
+ * not a passthrough pixmap. Used by the present path (M1).
+ */
+struct xwl_dmabuf_pixmap *xwl_dmabuf_pixmap_get(PixmapPtr pixmap);
+
+#endif /* XWAYLAND_DMABUF_PIXMAP_H */
