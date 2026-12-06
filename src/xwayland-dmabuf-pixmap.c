@@ -260,11 +260,28 @@ static int
 xwl_dmabuf_open_client(ClientPtr client, ScreenPtr screen,
                        RRProviderPtr provider, int *pfd)
 {
-    int fd = open(xwl_dmabuf_device_path(), O_RDWR | O_CLOEXEC);
+    int fd;
 
     (void) client;
     (void) screen;
     (void) provider;
+
+    if (getenv("XWL_KBASE_NO_OPEN")) {
+        /* Lorie (Termux:X11) registers no open hook at all, and the
+         * forked Mesa raw path is built for exactly that: clients
+         * get their device from PANVK_KBASE_DEVICE, not from the
+         * server. Answering Open successfully makes the EGL dri2
+         * loader take its standard branch, which then fails to
+         * create a screen from the non-DRM mali fd and silently
+         * degrades to offscreen rendering. This toggle emulates
+         * Lorie for comparison. */
+        if (xwl_dmabuf_debug())
+            ErrorF("xwayland-kbase: open_client -> BadMatch "
+                   "(XWL_KBASE_NO_OPEN)\n");
+        return BadMatch;
+    }
+
+    fd = open(xwl_dmabuf_device_path(), O_RDWR | O_CLOEXEC);
 
     if (xwl_dmabuf_debug())
         ErrorF("xwayland-kbase: open_client -> fd %d\n", fd);
