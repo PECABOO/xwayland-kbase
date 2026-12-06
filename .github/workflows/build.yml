@@ -21,7 +21,8 @@ jobs:
             libxkbfile-dev libxfont-dev libxcvt-dev libxshmfence-dev \
             libxau-dev libxdmcp-dev libfontenc-dev x11proto-dev \
             libdrm-dev libpixman-1-dev libxml2-dev libffi-dev \
-            libexpat1-dev wayland-protocols mesa-common-dev dpkg-dev
+            libexpat1-dev wayland-protocols mesa-common-dev dpkg-dev \
+            libudev-dev zstd libarchive-tools
 
       - name: Build and package
         # build.sh builds its own wayland/xorgproto/wayland-protocols
@@ -29,11 +30,13 @@ jobs:
         # xserver, so the runner's versions are not a problem.
         run: |
           bash build.sh
-          bash package.sh deb
+          bash package.sh all
 
       - name: Upload package
         uses: actions/upload-artifact@v7
         with:
           name: anland-xwayland-kbase
-          path: anland-xwayland-kbase_*.deb
+          path: |
+            anland-xwayland-kbase_*.deb
+            anland-xwayland-kbase-*.pkg.tar.zst
           if-no-files-found: error
