@@ -150,12 +150,17 @@ satellite/niri 的集成方式不变；Anland 的 daemon、consumer、producer
   （构建需 dri.pc），真机客户端实际走 zink 直通上下文。Blender
   (GL) 止步于 PanVK 顶点级 SSBO=0 的能力检查（Mali 分块架构的
   vertexPipelineStoresAndAtomics 限制），与显示链无关。
-- **M3 打磨**：多缓冲轮转的 fence 语义、窗口 resize、与 satellite 的
-  viewporter/HiDPI 交互、非法 fd/modifier 的健壮性；已知待办：
-  后端关闭时 xwayland-pixmap.c 的分发仍调用后端查询（未初始化的
-  private key 在断言构建下会 abort）；DestroyPixmap 的 slack 保护
-  页从未抢到地址，可移除或改为预留策略；flip 路径若 satellite
-  修复释放语义可再启用。
+- **M3 打磨 ✅（2026-12-06，本地验证）**：①private key 在 env 检查
+  之前无条件注册——后端关闭时 xwayland-pixmap.c 的分发仍会调用
+  后端查询，未注册的 key 在断言构建下 abort（本地实锤），负对照
+  （无 env 启动 + DRI3 缺席）已通过；②DRI3Open 定版为默认
+  BadMatch（XWL_KBASE_OPEN_DEVICE=1 才发 fd），与 Lorie 对齐；
+  ③移除 slack 保护页——真机上地址恒被相邻 fb 分配占据、从未生效，
+  属死代码；④M1 时代本地出现过一次的 rootless flip 崩溃
+  （xwl_present_pixmap → RegionUninit）在当前代码连跑 15 次 flip
+  探针未复现（其间已修 calloc/引用计数等同类问题），关闭观察。
+  fence 语义（raw 模式无服务器侧 fence、靠 PresentIdleNotify 门控
+  图像复用）与 resize 维持现状，真机已证稳定。
 
 ## 6. 风险与未知
 
