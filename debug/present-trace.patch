@@ -1,0 +1,22 @@
+diff --git a/hw/xwayland/xwayland-present.c b/hw/xwayland/xwayland-present.c
+index f349f71..d796f02 100644
+--- a/hw/xwayland/xwayland-present.c
++++ b/hw/xwayland/xwayland-present.c
+@@ -1243,6 +1243,17 @@ xwl_present_pixmap(WindowPtr window,
+                                         remainder,
+                                         options);
+ 
++    {
++        static unsigned present_trace_count;
++        if (present_trace_count < 10) {
++            present_trace_count++;
++            ErrorF("present-trace: xwl_present_pixmap window %p pixmap %p (%ux%u)\n",
++                   (void *) window, (void *) pixmap,
++                   pixmap ? pixmap->drawable.width : 0,
++                   pixmap ? pixmap->drawable.height : 0);
++        }
++    }
++
+     event = calloc(1, sizeof(*event));
+     if (!event)
+         return BadAlloc;
