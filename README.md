@@ -46,12 +46,17 @@ M0（后端骨架）已完成并本地验证，设计与里程碑见 [docs/desig
   时（X11 + Vulkan）完整出画、GLX 直通 zink 上下文可用（glxinfo
   验证）。呈现定版为**拷贝路径**（`XWL_KBASE_NO_FLIP=1`）：satellite
   对零拷贝转发的 dmabuf 缓冲从不释放，flip 会饿死客户端；pixmap
-  带 CPU 映射后走 Present 拷贝路径则循环通畅。`XWL_KBASE_NO_OPEN=1`
-  同为必需（回 BadMatch，fork 的 EGL 才走 raw 分支）。Blender(GL)
+  带 CPU 映射后走 Present 拷贝路径则循环通畅。DRI3Open 默认回
+  BadMatch（与 Lorie 一致，fork 的 EGL 才走 raw 分支；
+  `XWL_KBASE_OPEN_DEVICE=1` 可改回发 fd）。Blender(GL)
   能启动并渲染对话框，但完整启动被 PanVK 的顶点级 SSBO 上限
   （GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS=0，Mali 分块架构限制）
   挡住，属驱动层问题、与本链路无关
-- M3 打磨（fence 语义、resize、健壮性）
+- **M3 打磨 ✅（2026-12-06，本地验证）**：private key 改为无条件
+  注册（后端关闭时分发查询不再断言崩溃，负对照通过）；DRI3Open
+  定版为默认 BadMatch；移除从未生效的 slack 保护页；探针套件全过
+  （pixman/GL 探针、拷贝压力 12/12、flip 连环 15/15）。fence 语义
+  与 resize 维持现状（真机已证稳定）
 
 ## 构建与验证
 
