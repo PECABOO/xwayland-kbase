@@ -30,11 +30,15 @@
 /* Metadata the passthrough backend keeps for a DRI3 pixmap whose backing
  * store is a client-owned dma-buf (see xwayland-dmabuf-pixmap.c).
  */
+struct wl_buffer;
+
 struct xwl_dmabuf_pixmap {
     int fd;                     /* our dup of the client's dma-buf fd */
     uint32_t stride;
     uint32_t offset;
     uint64_t modifier;
+    struct wl_buffer *buffer;   /* compositor buffer wrapping the dma-buf */
+    Bool buffer_failed;         /* compositor rejected the dma-buf once */
 };
 
 /* Register the DRI3 dma-buf passthrough provider on this screen.
@@ -46,8 +50,16 @@ struct xwl_dmabuf_pixmap {
 Bool xwl_dmabuf_passthrough_init(ScreenPtr screen);
 
 /* Fetch the passthrough metadata of a pixmap, or NULL when the pixmap is
- * not a passthrough pixmap. Used by the present path (M1).
+ * not a passthrough pixmap.
  */
 struct xwl_dmabuf_pixmap *xwl_dmabuf_pixmap_get(PixmapPtr pixmap);
+
+/* Get (creating on first use) the wl_buffer that wraps this pixmap's
+ * dma-buf for presentation to the compositor. Returns NULL for
+ * non-passthrough pixmaps, when the compositor offers no linux-dmabuf,
+ * or after the compositor rejected this pixmap's dma-buf; the caller
+ * then falls back to the regular (shm) presentation path.
+ */
+struct wl_buffer *xwl_dmabuf_passthrough_get_wl_buffer(PixmapPtr pixmap);
 
 #endif /* XWAYLAND_DMABUF_PIXMAP_H */
