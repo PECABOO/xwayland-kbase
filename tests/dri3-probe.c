@@ -41,7 +41,7 @@ static int present_check_flip_mode(xcb_connection_t *conn, xcb_screen_t *screen,
                       0, 0, 64, 64, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
                       screen->root_visual, mask, values);
     xcb_map_window(conn, win);
-    xcb_composite_redirect_window(conn, win, XCB_COMPOSITE_REDIRECT_AUTOMATIC);
+    xcb_composite_redirect_window(conn, win, XCB_COMPOSITE_REDIRECT_MANUAL);
     xcb_gcontext_t gc = xcb_generate_id(conn);
     xcb_create_gc(conn, gc, win, XCB_GC_FOREGROUND,
                   (uint32_t[]) { screen->white_pixel });
