@@ -15,7 +15,8 @@ XSERVER_COMMIT=8e980b3dfd9de7c2a4a5425558478ae223d826e8
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WORK=$ROOT/work
 DEPS=$WORK/deps
-export PKG_CONFIG_PATH=$DEPS/lib/x86_64-linux-gnu/pkgconfig:$DEPS/share/pkgconfig:${PKG_CONFIG_PATH:-}
+# Deps are installed with -Dlibdir=lib so paths are arch-independent.
+export PKG_CONFIG_PATH=$DEPS/lib/pkgconfig:$DEPS/share/pkgconfig:${PKG_CONFIG_PATH:-}
 
 need() { ! pkg-config --atleast-version="$2" "$1" 2>/dev/null; }
 
@@ -26,7 +27,7 @@ build_dep() { # name url [extra meson args...]
         git clone --depth 1 "$url" "$dir"
     fi
     if [ ! -d "$dir/build" ]; then
-        meson setup "$dir/build" -Dprefix="$DEPS" "$@" "$dir" >/dev/null
+        meson setup "$dir/build" -Dprefix="$DEPS" -Dlibdir=lib "$@" "$dir" >/dev/null
     fi
     ninja -C "$dir/build" install >/dev/null
     echo "built dep: $name"
@@ -78,4 +79,4 @@ ninja -C build hw/xwayland/Xwayland
 
 echo
 echo "Built: $WORK/xserver/build/hw/xwayland/Xwayland"
-echo "Run with: XWL_DMABUF_PASSTHROUGH=1 XWL_KBASE_DEVICE=/dev/mali0"
+echo "Run with: LD_LIBRARY_PATH=$DEPS/lib XWL_DMABUF_PASSTHROUGH=1 XWL_KBASE_DEVICE=/dev/mali0"
