@@ -108,9 +108,14 @@ satellite/niri 的集成方式不变；Anland 的 daemon、consumer、producer
 
 ## 5. 里程碑
 
-- **M0 骨架**：新后端可编译、可被选中启动；Xwayland 在 shm 模式下行为
-  与现状一致；DRI3 扩展已通告（`xdpyinfo` 可见 DRI3），open/pixmap
-  暂返回错误也不崩。
+- **M0 骨架 ✅（2026-12-06）**：新后端可编译、可被选中启动；Xwayland 在
+  shm 模式下行为与现状一致；DRI3 扩展已通告。实现：`src/` 下的后端源文件
+  + `patches/0001`（5 文件 +26 行的集成补丁），上游 pin 在
+  `8e980b3d`。本地验证（headless weston + `tests/dri3-probe.c`）：
+  DRI3 版本 1.2、DRI3Open 回 fd、PixmapFromBuffer 成功、
+  BufferFromPixmap 往返 nfd=1/stride 正确，PROBE PASS；不带
+  `XWL_DMABUF_PASSTHROUGH` 时 DRI3 查询直接失败（后端完全惰性、
+  原版无此能力），负对照成立。
 - **M1 直通打通**：pixmap_from_fds + wl_buffer 呈现 + Present
   Complete/Idle 通知闭环；用 fork Mesa 的 EGL-on-X11 小程序或
   glmark2-es2 的 X11 版验证出画，且 renderer 字符串为 PanVK（GPU 渲染）。
