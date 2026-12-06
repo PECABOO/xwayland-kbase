@@ -100,7 +100,10 @@ cd "$WORK/xserver"
 cp "$ROOT"/src/xwayland-dmabuf-pixmap.c "$ROOT"/src/xwayland-dmabuf-pixmap.h \
     hw/xwayland/
 for p in "$ROOT"/patches/*.patch; do
-    git apply "$p"
+    # Not git apply: when this tree sits inside the xwayland-kbase clone,
+    # git resolves patch paths against the enclosing repository and
+    # silently applies nothing. patch(1) is path-based and immune.
+    patch -p1 -s --batch < "$p"
 done
 
 XSERVER_OPTS="-Dxwayland=true -Dxorg=false -Dxnest=false -Dxephyr=false
