@@ -24,10 +24,17 @@ build_dep() { # name url [extra meson args...]
     name=$1; url=$2; shift 2
     dir=$WORK/src-$name
     if [ ! -d "$dir" ]; then
-        git clone --depth 1 "$url" "$dir"
+        n=0
+        until git clone -q --depth 1 "$url" "$dir"; do
+            rm -rf "$dir"
+            n=$((n+1))
+            [ $n -ge 3 ] && { echo "clone failed: $url" >&2; exit 1; }
+            echo "clone interrupted, retrying ($n/3)..." >&2
+            sleep 2
+        done
     fi
     if [ ! -d "$dir/build" ]; then
-        meson setup "$dir/build" -Dprefix="$DEPS" -Dlibdir=lib "$@" "$dir" >/dev/null
+        meson setup "$dir/build" "$dir" -Dprefix="$DEPS" -Dlibdir=lib "$@" >/dev/null
     fi
     ninja -C "$dir/build" install >/dev/null
     echo "built dep: $name"
@@ -51,12 +58,25 @@ fi
 if [ "${1:-}" = "--clean" ]; then
     rm -rf "$WORK/xserver"
 fi
-if [ ! -d "$WORK/xserver" ]; then
-    git clone https://gitlab.freedesktop.org/xorg/xserver.git "$WORK/xserver"
+# Fetch only the pinned commit (shallow) instead of the full history:
+# the download is far smaller and much less likely to break mid-transfer
+# on a phone network. Retried automatically; a partial or corrupt tree
+# from an earlier attempt is discarded and refetched.
+if ! git -C "$WORK/xserver" rev-parse -q --verify "$XSERVER_COMMIT^{commit}" >/dev/null 2>&1; then
+    rm -rf "$WORK/xserver"
+    mkdir -p "$WORK/xserver"
+    git -C "$WORK/xserver" init -q
+    git -C "$WORK/xserver" remote add origin https://gitlab.freedesktop.org/xorg/xserver.git
+    n=0
+    until git -C "$WORK/xserver" fetch -q --depth 1 origin "$XSERVER_COMMIT"; do
+        n=$((n+1))
+        [ $n -ge 3 ] && { echo "fetch failed: xserver@$XSERVER_COMMIT" >&2; exit 1; }
+        echo "fetch interrupted, retrying ($n/3)..." >&2
+        sleep 2
+    done
+    git -C "$WORK/xserver" checkout -q FETCH_HEAD
 fi
 cd "$WORK/xserver"
-git fetch -q origin "$XSERVER_COMMIT" 2>/dev/null || true
-git checkout -q "$XSERVER_COMMIT"
 git checkout -q -- . 2>/dev/null || true
 
 cp "$ROOT"/src/xwayland-dmabuf-pixmap.c "$ROOT"/src/xwayland-dmabuf-pixmap.h \
