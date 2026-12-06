@@ -1,14 +1,59 @@
 diff --git a/hw/xwayland/xwayland-present.c b/hw/xwayland/xwayland-present.c
-index f349f71..d796f02 100644
+index f349f71..488804f 100644
 --- a/hw/xwayland/xwayland-present.c
 +++ b/hw/xwayland/xwayland-present.c
-@@ -1243,6 +1243,17 @@ xwl_present_pixmap(WindowPtr window,
+@@ -499,6 +499,15 @@ xwl_present_cleanup(WindowPtr window)
+ static void
+ xwl_present_buffer_release(void *data)
+ {
++    {
++        static unsigned release_trace_count;
++        struct xwl_present_event *ev = data;
++        if (release_trace_count < 40) {
++            release_trace_count++;
++            ErrorF("present-trace: buffer_release pixmap %p\n",
++                   ev ? (void *) ev->vblank.pixmap : NULL);
++        }
++    }
+     struct xwl_present_window *xwl_present_window;
+     struct xwl_present_event *event = data;
+     present_vblank_ptr vblank;
+@@ -530,6 +539,14 @@ xwl_present_buffer_release(void *data)
+ static void
+ xwl_present_msc_bump(struct xwl_present_window *xwl_present_window)
+ {
++    {
++        static unsigned bump_trace_count;
++        if (bump_trace_count < 40) {
++            bump_trace_count++;
++            ErrorF("present-trace: msc_bump -> %lu\n",
++                   (unsigned long) (xwl_present_window->msc + 1));
++        }
++    }
+     present_vblank_ptr flip_pending = xwl_present_get_pending_flip(xwl_present_window);
+     uint64_t msc = ++xwl_present_window->msc;
+     present_vblank_ptr vblank, tmp;
+@@ -563,6 +580,13 @@ xwl_present_timer_callback(OsTimerPtr timer,
+      */
+     xorg_list_del(&xwl_present_window->frame_callback_list);
+ 
++    {
++        static unsigned timer_trace_count;
++        if (timer_trace_count < 40) {
++            timer_trace_count++;
++            ErrorF("present-trace: timer_callback (no frame callback)\n");
++        }
++    }
+     xwl_present_msc_bump(xwl_present_window);
+     xwl_present_reset_timer(xwl_present_window);
+ 
+@@ -1243,6 +1267,17 @@ xwl_present_pixmap(WindowPtr window,
                                          remainder,
                                          options);
  
 +    {
 +        static unsigned present_trace_count;
-+        if (present_trace_count < 10) {
++        if (present_trace_count < 40) {
 +            present_trace_count++;
 +            ErrorF("present-trace: xwl_present_pixmap window %p pixmap %p (%ux%u)\n",
 +                   (void *) window, (void *) pixmap,
