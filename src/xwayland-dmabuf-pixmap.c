@@ -52,9 +52,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
 #include <drm_fourcc.h>
 
+#include "fb.h"
 #include "misc.h"
 #include "os.h"
 #include "pixmapstr.h"
@@ -194,6 +196,17 @@ xwl_dmabuf_passthrough_get_wl_buffer(PixmapPtr pixmap)
     struct xwl_dmabuf_screen *state;
     struct zwp_linux_buffer_params_v1 *params;
     uint32_t format;
+
+    /* XWL_KBASE_NO_FLIP forces the Present copy path (which reads
+     * the pixmap's CPU mapping of the dma-buf). Some compositors --
+     * notably xwayland-satellite -- accept flipped dma-buf buffers
+     * but never release them, which starves the client's swapchain
+     * after one cycle of images; shm buffers, by contrast, are
+     * released as soon as the compositor has copied them, so the
+     * copy path keeps cycling there.
+     */
+    if (getenv("XWL_KBASE_NO_FLIP"))
+        return NULL;
 
     if (!priv || priv->buffer_failed) {
         if (priv && xwl_dmabuf_debug())
@@ -340,7 +353,15 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
     if (fd < 0)
         return NULL;
 
-    pixmap = screen->CreatePixmap(screen, width, height, depth, 0);
+    /* Create the pixmap with plain fb storage, bypassing the shm
+     * CreatePixmap hook: an shm-backed pixmap would hand the present
+     * code a second, always-empty wl_buffer in the flip check. The
+     * fb allocation (header + pixels in one block) is freed by
+     * FreePixmap regardless of where devPrivate.ptr points, so the
+     * pixel pointer can be safely repointed at the dma-buf mapping
+     * below.
+     */
+    pixmap = fbCreatePixmap(screen, width, height, depth, 0);
     if (!pixmap) {
         close(fd);
         return NULL;
@@ -357,6 +378,34 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
     priv->stride = strides[0];
     priv->offset = offsets[0];
     priv->modifier = modifier;
+
+    /* Map the dma-buf into the pixmap so the regular fb read paths
+     * (GetImage, and the Present copy path that runs when the
+     * compositor will not cycle flipped buffers) see the real GPU
+     * pixels. Raw-mode dma-bufs are directly mmap-able by design
+     * (that is what the 1274 marker promises); if a buffer is not,
+     * keep the pixmap flip-only instead of failing it.
+     */
+    {
+        off_t size = lseek(fd, 0, SEEK_END);
+
+        if (size > 0) {
+            void *map = mmap(NULL, (size_t) size,
+                             PROT_READ | PROT_WRITE, MAP_SHARED,
+                             fd, 0);
+
+            if (map != MAP_FAILED &&
+                screen->ModifyPixmapHeader(pixmap, width, height,
+                                           depth, bpp, strides[0],
+                                           (char *) map + offsets[0])) {
+                priv->map = map;
+                priv->map_size = (size_t) size;
+            } else if (map != MAP_FAILED) {
+                munmap(map, (size_t) size);
+            }
+        }
+    }
+
     dixSetPrivate(&pixmap->devPrivates,
                   &xwl_dmabuf_pixmap_private_key, priv);
 
@@ -481,6 +530,8 @@ xwl_dmabuf_destroy_pixmap(PixmapPtr pixmap)
                       &xwl_dmabuf_pixmap_private_key, NULL);
         if (priv->buffer)
             wl_buffer_destroy(priv->buffer);
+        if (priv->map)
+            munmap(priv->map, priv->map_size);
         close(priv->fd);
         free(priv);
     }
