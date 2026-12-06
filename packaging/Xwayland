@@ -1,6 +1,9 @@
-#!/bin/sh
+#!/bin/bash
 #
 # Xwayland — launcher for the xwayland-kbase DRI3 dma-buf passthrough
+#
+# Uses bash, not POSIX sh: "exec -a" (needed to keep argv[0] == "Xwayland") is
+# undefined in POSIX and unsupported by dash, which is /bin/sh on Debian/Ubuntu.
 # build. Installed as /usr/lib/anland/xwayland-kbase/bin/Xwayland by
 # the release package; the compositor's xwayland-satellite picks it up
 # when that directory is prepended to PATH.
@@ -19,6 +22,16 @@
 #                          buffers, which starves clients after one
 #                          swapchain round.
 #   XWL_DMABUF_DEBUG=1     verbose backend logging on stderr
+#
+# Anti-deadlock: the compositor passes DISPLAY=:0 to Xwayland. When glamor is
+# brought up through Zink/Vulkan, VK_LAYER_MESA_device_select probes X11
+# (xcb_connect(":0")) and connects to Xwayland's own not-yet-initialised
+# listening socket, which deadlocks. Three things prevent it:
+#   1) unset DISPLAY -- Xwayland takes its display from argv, never $DISPLAY
+#   2) export NODEVICE_SELECT=1 -- tell the layer not to probe X11 at all
+#   3) exec -a Xwayland -- the layer also skips the probe when argv[0] is
+#      "Xwayland", which renaming the real binary to Xwayland.bin would
+#      otherwise break
 ROOT=$(dirname -- "$0")
 ROOT=$(cd -- "$ROOT/.." && pwd)
 
@@ -29,4 +42,7 @@ if [ -z "${XWL_KBASE_ALLOW_FLIP:-}" ]; then
     export XWL_KBASE_NO_FLIP=1
 fi
 
-exec "$ROOT/Xwayland.bin" "$@"
+unset DISPLAY
+export NODEVICE_SELECT=1
+
+exec -a Xwayland "$ROOT/Xwayland.bin" "$@"

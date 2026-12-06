@@ -73,6 +73,23 @@ tests/run-probe.sh      # headless weston 下跑 DRI3 探针（tests/dri3-probe.
 `patches/` 是对上游的最小集成补丁（meson 选项 + 屏幕初始化挂钩，
 pin 在 xserver `8e980b3d`），`build.sh` 负责组装。
 
+## 启动器
+
+发布包里的 `Xwayland` 是个 bash 包装脚本（`packaging/Xwayland`），除了设置
+`XWL_DMABUF_PASSTHROUGH` / `XWL_KBASE_DEVICE` / `XWL_KBASE_NO_FLIP`，还做了三件
+防死锁的事：
+
+```bash
+unset DISPLAY                 # Xwayland 从 argv 取 display，从不读 $DISPLAY
+export NODEVICE_SELECT=1      # 不让 device_select 层探测 X11
+exec -a Xwayland "$ROOT/Xwayland.bin" "$@"   # 保留 argv[0]，同层据此跳过探测
+```
+
+原因：合成器会带 `DISPLAY=:0` 启动 Xwayland；glamor 经 Zink/Vulkan 初始化时，
+`VK_LAYER_MESA_device_select` 会 `xcb_connect(":0")` 连到 Xwayland 自己还没初始化
+的监听 socket，直接死锁——日志里什么都不会出现。用 bash 而不是 `sh`，是因为
+`exec -a` 不是 POSIX，dash（Debian/Ubuntu 的 `/bin/sh`）不支持。
+
 ## 参考
 
 - 上游 xserver：`dri3/`、`hw/xwayland/xwayland-glamor-gbm.c`、
