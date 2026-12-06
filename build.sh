@@ -91,7 +91,7 @@ fi
 for f in meson_options.txt include/meson.build \
          include/xwayland-config.h.meson.in hw/xwayland/meson.build \
          hw/xwayland/xwayland-screen.c hw/xwayland/xwayland-pixmap.c \
-         hw/xwayland/xwayland-present.c; do
+         hw/xwayland/xwayland-present.c present/present.c; do
     cp "$WORK/xserver-pristine/$f" "$WORK/xserver/$f"
 done
 rm -f "$WORK/xserver/hw/xwayland/xwayland-dmabuf-pixmap.c" \
