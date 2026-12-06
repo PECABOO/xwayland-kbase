@@ -8,6 +8,12 @@
 #                   only built when the system copies are too old
 #   work/xserver/build/hw/xwayland/Xwayland   the resulting binary
 #
+# System build deps beyond the basics: mesa-common-dev (dri.pc -- without
+# it the GLX DRI provider is silently skipped and GLX clients such as
+# Blender fail with "GLX_ARB_create_context not available"). At runtime
+# the server also needs the distro Mesa DRI drivers (swrast) for its
+# server-side GLX provider.
+#
 # Usage: ./build.sh [--clean]
 set -eu
 
@@ -109,7 +115,7 @@ done
 
 XSERVER_OPTS="-Dxwayland=true -Dxorg=false -Dxnest=false -Dxephyr=false
 -Dxvfb=false -Dglamor=false -Dxwayland_dmabuf_passthrough=true
--Dglx=false -Dsystemd_logind=false -Ddpms=false"
+-Dglx=true -Dsystemd_logind=false -Ddpms=false"
 if [ -d build ]; then
     # shellcheck disable=SC2086
     meson configure build $XSERVER_OPTS >/dev/null
