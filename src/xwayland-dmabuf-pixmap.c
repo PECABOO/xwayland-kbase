@@ -523,11 +523,23 @@ xwl_dmabuf_destroy_pixmap(PixmapPtr pixmap)
 {
     struct xwl_dmabuf_pixmap *priv = xwl_dmabuf_pixmap_get(pixmap);
     ScreenPtr screen = pixmap->drawable.pScreen;
+    Bool last_ref = pixmap->refcnt <= 1;
     Bool ret;
 
-    if (priv) {
-        dixSetPrivate(&pixmap->devPrivates,
-                      &xwl_dmabuf_pixmap_private_key, NULL);
+    /* This hook runs on EVERY dixDestroyPixmap call, but the pixmap
+     * only dies when the reference count reaches zero: the Present
+     * code holds its own reference across queued flips/copies, and a
+     * client may drop its handle right after presenting. Tearing the
+     * dma-buf resources down early would kill the wl_buffer release
+     * listener (no PresentIdleNotify, stalled swapchain) and unmap
+     * the pixels out from under a pending copy (pixman segfault).
+     * Chain first, then release our resources only on the last ref.
+     */
+    screen->DestroyPixmap = xwl_dmabuf_saved_destroy_pixmap;
+    ret = screen->DestroyPixmap(pixmap);
+    screen->DestroyPixmap = xwl_dmabuf_destroy_pixmap;
+
+    if (priv && last_ref) {
         if (priv->buffer)
             wl_buffer_destroy(priv->buffer);
         if (priv->map)
@@ -536,9 +548,6 @@ xwl_dmabuf_destroy_pixmap(PixmapPtr pixmap)
         free(priv);
     }
 
-    screen->DestroyPixmap = xwl_dmabuf_saved_destroy_pixmap;
-    ret = screen->DestroyPixmap(pixmap);
-    screen->DestroyPixmap = xwl_dmabuf_destroy_pixmap;
     return ret;
 }
 
