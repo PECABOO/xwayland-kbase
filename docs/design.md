@@ -133,10 +133,29 @@ satellite/niri 的集成方式不变；Anland 的 daemon、consumer、producer
   （use-after-free）。另注：无 WM 的裸 weston 下窗口不重定向、
   GetWindowPixmap 返回根 pixmap（640x480），任何 Xwayland 都不可能
   flip——探针的 flip 模式因此显式做 Composite 重定向。
-- **M2 真机应用**：Debian Blender 启动并能用 Eevee 出图；Godot 以 X11
-  后端 + Vulkan 启动，不再报 present queue 错误。
+- **M2 真机应用 ✅（2026-12-06）**：目标机（天玑 9400+、Debian 13
+  容器、satellite + niri + Anland）实测：glmark2-es2 持续动画、
+  vkcube 旋转、Godot 4.3 以 X11 后端 + Vulkan 启动（编辑器完整
+  出画，不再报 present queue 错误）。真机排障沉淀的四个关键点：
+  ①fork 的 raw 模式用私有 modifier 1274（0x4fa）标记可直接 mmap
+  的 fd，后端须接受并在给合成器时译回 LINEAR；②linux-dmabuf 须
+  绑 v2，create_immed 是 v2 方法，v1 绑定会被 smithay 系合成器
+  断连（weston 不校验，本地测不出）；③DRI3Open 必须回 BadMatch
+  （XWL_KBASE_NO_OPEN）——回真 fd 会把 fork 的 EGL dri2 探测带偏
+  而离屏渲染（Lorie 无 open 钩子正是此理）；④呈现须走拷贝路径
+  （XWL_KBASE_NO_FLIP）：satellite 对零拷贝转发的 dmabuf 缓冲从
+  不释放、帧回调仅约 0.3 Hz，flip 一轮即饿死；pixmap 带 CPU
+  映射（fbCreatePixmap + mmap + ModifyPixmapHeader）后 Present
+  拷贝路径循环通畅。GLX 经 -Dglx=true 的 DRISWRast 提供方开启
+  （构建需 dri.pc），真机客户端实际走 zink 直通上下文。Blender
+  (GL) 止步于 PanVK 顶点级 SSBO=0 的能力检查（Mali 分块架构的
+  vertexPipelineStoresAndAtomics 限制），与显示链无关。
 - **M3 打磨**：多缓冲轮转的 fence 语义、窗口 resize、与 satellite 的
-  viewporter/HiDPI 交互、非法 fd/modifier 的健壮性。
+  viewporter/HiDPI 交互、非法 fd/modifier 的健壮性；已知待办：
+  后端关闭时 xwayland-pixmap.c 的分发仍调用后端查询（未初始化的
+  private key 在断言构建下会 abort）；DestroyPixmap 的 slack 保护
+  页从未抢到地址，可移除或改为预留策略；flip 路径若 satellite
+  修复释放语义可再启用。
 
 ## 6. 风险与未知
 
