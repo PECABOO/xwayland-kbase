@@ -24,8 +24,8 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v7
         with:
-        name: anland-xwayland-kbase
-        path: anland-xwayland-kbase
+          name: anland-xwayland-kbase
+          path: anland-xwayland-kbase
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
