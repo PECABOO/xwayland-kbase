@@ -17,6 +17,34 @@ index 5855aca..bfb14a2 100644
  wayland_inc = [ inc, ]
  if build_glx
      wayland_inc += glx_inc
+diff --git a/hw/xwayland/xwayland-pixmap.c b/hw/xwayland/xwayland-pixmap.c
+index 8e929f0..b0a3099 100644
+--- a/hw/xwayland/xwayland-pixmap.c
++++ b/hw/xwayland/xwayland-pixmap.c
+@@ -36,6 +36,9 @@
+ #ifdef XWL_HAS_GLAMOR
+ #include "xwayland-glamor.h"
+ #endif
++#ifdef XWL_HAS_DMABUF_PASSTHROUGH
++#include "xwayland-dmabuf-pixmap.h"
++#endif
+ #include "xwayland-types.h"
+ #include "xwayland-pixmap.h"
+ #include "xwayland-screen.h"
+@@ -65,6 +68,13 @@ xwl_pixmap_get(PixmapPtr pixmap)
+ struct wl_buffer *
+ xwl_pixmap_get_wl_buffer(PixmapPtr pixmap)
+ {
++#ifdef XWL_HAS_DMABUF_PASSTHROUGH
++    struct wl_buffer *dmabuf_buffer =
++        xwl_dmabuf_passthrough_get_wl_buffer(pixmap);
++
++    if (dmabuf_buffer)
++        return dmabuf_buffer;
++#endif
+ #ifdef XWL_HAS_GLAMOR
+     struct xwl_screen *xwl_screen = xwl_screen_get(pixmap->drawable.pScreen);
+ 
 diff --git a/hw/xwayland/xwayland-screen.c b/hw/xwayland/xwayland-screen.c
 index 6d35a18..0507ccc 100644
 --- a/hw/xwayland/xwayland-screen.c
