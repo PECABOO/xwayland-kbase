@@ -44,7 +44,11 @@ M0（后端骨架）已完成并本地验证，设计与里程碑见 [docs/desig
   xwayland-satellite + niri + Anland 全链路实测——glmark2-es2 持续
   动画（首场景 5441 FPS）、vkcube 旋转正常、Godot 4.3 编辑器与运行
   时（X11 + Vulkan）完整出画、GLX 直通 zink 上下文可用（glxinfo
-  验证）。呈现定版为**拷贝路径**（`XWL_KBASE_NO_FLIP=1`）：satellite
+  验证）。Chromium（X11）例外：GPU 进程数秒后 PanVK 设备丢失、
+  反复崩溃后被 Chromium 禁用 GPU（软件渲染可正常浏览）；同机
+  Chromium 走原生 Wayland 时 GPU 完全正常——问题在 mesa-kbase
+  fork 的 X11 WSI 层（多表面 + 交换链 churn + 内存压力），非本
+  后端缺陷，详见仓库外记录。呈现定版为**拷贝路径**（`XWL_KBASE_NO_FLIP=1`）：satellite
   对零拷贝转发的 dmabuf 缓冲从不释放，flip 会饿死客户端；pixmap
   带 CPU 映射后走 Present 拷贝路径则循环通畅。DRI3Open 默认回
   BadMatch（与 Lorie 一致，fork 的 EGL 才走 raw 分支；
