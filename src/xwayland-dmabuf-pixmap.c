@@ -385,6 +385,15 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
      * pixels. Raw-mode dma-bufs are directly mmap-able by design
      * (that is what the 1274 marker promises); if a buffer is not,
      * keep the pixmap flip-only instead of failing it.
+     *
+     * The mapping ends exactly at the buffer size, which makes it
+     * the only pixmap storage in the server with a hard boundary:
+     * some fb/pixman consumer overruns presented pixmaps by a
+     * bounded amount (invisible on malloc-backed pixmaps, whose
+     * allocator slack absorbs it; a segfault in pixman's 8888 blit
+     * here). Reserve scratch pages right after the mapping so such
+     * an overrun lands in slack instead of faulting, and poison
+     * them so the destroy path can measure how far writes got.
      */
     {
         off_t size = lseek(fd, 0, SEEK_END);
@@ -398,8 +407,24 @@ xwl_dmabuf_pixmap_from_fds(ScreenPtr screen, CARD8 num_fds, const int *fds,
                 screen->ModifyPixmapHeader(pixmap, width, height,
                                            depth, bpp, strides[0],
                                            (char *) map + offsets[0])) {
+                size_t rounded = ((size_t) size + 4095) & ~4095UL;
+                void *slack = mmap((char *) map + rounded, 2UL << 20,
+                                   PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS |
+                                   MAP_FIXED_NOREPLACE, -1, 0);
+
                 priv->map = map;
                 priv->map_size = (size_t) size;
+                if (slack != MAP_FAILED) {
+                    memset(slack, 0xAB, 2UL << 20);
+                    priv->slack = slack;
+                    priv->slack_size = 2UL << 20;
+                }
+                if (xwl_dmabuf_debug())
+                    ErrorF("xwayland-kbase: pixmap %p mapped %lld bytes, "
+                           "slack %s\n", (void *) pixmap,
+                           (long long) size,
+                           priv->slack ? "2MB" : "unavailable");
             } else if (map != MAP_FAILED) {
                 munmap(map, (size_t) size);
             }
@@ -542,6 +567,22 @@ xwl_dmabuf_destroy_pixmap(PixmapPtr pixmap)
     if (priv && last_ref) {
         if (priv->buffer)
             wl_buffer_destroy(priv->buffer);
+        if (priv->slack) {
+            /* Report how far writes into the guard pages got: this
+             * measures the fb/pixman overrun the slack absorbs.
+             */
+            const unsigned char *p = priv->slack;
+            size_t i, last = 0;
+
+            for (i = 0; i < priv->slack_size; i++)
+                if (p[i] != 0xAB)
+                    last = i + 1;
+            if (last && xwl_dmabuf_debug())
+                ErrorF("xwayland-kbase: pixmap %p slack touched up to "
+                       "%zu bytes past the dma-buf mapping\n",
+                       (void *) pixmap, last);
+            munmap(priv->slack, priv->slack_size);
+        }
         if (priv->map)
             munmap(priv->map, priv->map_size);
         close(priv->fd);
