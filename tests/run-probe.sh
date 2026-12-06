@@ -28,7 +28,7 @@ run_mode() { # renderer-name extra-weston-args...
     sleep 2
     # /dev/null stands in for /dev/mali0: DRI3Open only dups the node, and
     # the probe's "dma-buf" is a memfd, so the plumbing is exercised.
-    LD_LIBRARY_PATH=$DEPS/lib/x86_64-linux-gnu \
+    LD_LIBRARY_PATH=$DEPS/lib \
     WAYLAND_DISPLAY=wl-probe XWL_DMABUF_PASSTHROUGH=1 XWL_KBASE_DEVICE=/dev/null \
         "$XWL" :99 -nolisten tcp -noreset >/tmp/xwayland-probe.log 2>&1 &
     sleep 2
@@ -53,7 +53,7 @@ echo "=== flip engagement (weston GL + WAYLAND_DEBUG) ==="
 weston --backend=headless --socket=wl-probe --no-config --idle-time=0 --renderer=gl >/tmp/weston-probe.log 2>&1 &
 weston_pid=$!
 sleep 2
-LD_LIBRARY_PATH=$DEPS/lib/x86_64-linux-gnu \
+LD_LIBRARY_PATH=$DEPS/lib \
 WAYLAND_DISPLAY=wl-probe XWL_DMABUF_PASSTHROUGH=1 XWL_KBASE_DEVICE=/dev/null \
 WAYLAND_DEBUG=1 \
     "$XWL" :99 -nolisten tcp -noreset >/tmp/xwayland-flip.log 2>&1 &
