@@ -116,9 +116,23 @@ satellite/niri 的集成方式不变；Anland 的 daemon、consumer、producer
   BufferFromPixmap 往返 nfd=1/stride 正确，PROBE PASS；不带
   `XWL_DMABUF_PASSTHROUGH` 时 DRI3 查询直接失败（后端完全惰性、
   原版无此能力），负对照成立。
-- **M1 直通打通**：pixmap_from_fds + wl_buffer 呈现 + Present
-  Complete/Idle 通知闭环；用 fork Mesa 的 EGL-on-X11 小程序或
+- **M1 直通打通 ✅（2026-12-06，服务器侧）**：pixmap_from_fds +
+  wl_buffer 呈现 + Present 完成/空闲通知闭环；用 fork Mesa 的 EGL-on-X11 小程序或
   glmark2-es2 的 X11 版验证出画，且 renderer 字符串为 PanVK（GPU 渲染）。
+  实现：后端自绑合成器的 linux-dmabuf 全局（上游的绑定在 glamor-only 的
+  feedback 代码里），`xwl_pixmap_get_wl_buffer` 分发最先问直通后端，
+  buffer 的 release 事件接回 pixmap 的 release-callback 注册表驱动
+  IdleNotify。本地验证（headless weston 双渲染器 + 探针）：pixman/GL 两
+  模式下 Present 5/5 complete+idle；flip 模式（探针用 Composite 重定向
+  窗口模拟合成式 WM）下 WAYLAND_DEBUG 实见服务器发出
+  zwp_linux_buffer_params 的 add/create_immed，flip 门槛通过。
+  本地天花板：探针的"dma-buf"是 memfd，weston 无法真正导入，故 flip 的
+  帧回调闭环只能在真机（niri + 真实 Mali dma-buf）上完成——归 M2。
+  过程中修掉两个真 bug：priv 结构改 calloc（buffer 字段未初始化曾致
+  销毁时崩溃）、params failed 处理只标记不销毁已交出的 wl_buffer
+  （use-after-free）。另注：无 WM 的裸 weston 下窗口不重定向、
+  GetWindowPixmap 返回根 pixmap（640x480），任何 Xwayland 都不可能
+  flip——探针的 flip 模式因此显式做 Composite 重定向。
 - **M2 真机应用**：Debian Blender 启动并能用 Eevee 出图；Godot 以 X11
   后端 + Vulkan 启动，不再报 present queue 错误。
 - **M3 打磨**：多缓冲轮转的 fence 语义、窗口 resize、与 satellite 的
