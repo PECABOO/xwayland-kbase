@@ -33,12 +33,24 @@ X 应用 ──DRI3 PixmapFromBuffer(dma-buf)──► Xwayland（直通后端�
 
 ## 状态
 
-设计阶段。源码级调研已完成，设计与里程碑见 [docs/design.md](docs/design.md)：
+M0（后端骨架）已完成并本地验证，设计与里程碑见 [docs/design.md](docs/design.md)：
 
-- M0 后端骨架（可编译、可选中启动、DRI3 已通告）
-- M1 直通打通（pixmap 透传 + wl_buffer 呈现，小程序验证 GPU 出画）
+- **M0 后端骨架 ✅**：可编译、`XWL_DMABUF_PASSTHROUGH=1` 选中启动、
+  DRI3 1.2 已通告，DRI3Open/PixmapFromBuffer/BufferFromPixmap 探针全过
+- M1 直通打通（wl_buffer 呈现 + Present 通知闭环，GPU 出画）
 - M2 真机应用（Debian Blender / Godot X11 后端）
 - M3 打磨（fence 语义、resize、健壮性）
+
+## 构建与验证
+
+```sh
+./build.sh              # 拉取 pin 住的上游 xserver、注入后端、打补丁、编译
+tests/run-probe.sh      # headless weston 下跑 DRI3 探针（tests/dri3-probe.c）
+```
+
+仓库布局：`src/` 是后端源码（构建时拷入上游 `hw/xwayland/`），
+`patches/` 是对上游的最小集成补丁（meson 选项 + 屏幕初始化挂钩，
+pin 在 xserver `8e980b3d`），`build.sh` 负责组装。
 
 ## 参考
 
